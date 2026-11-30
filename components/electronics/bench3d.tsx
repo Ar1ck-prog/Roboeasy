@@ -554,6 +554,33 @@ export function Bench3D({ doc, onChange, frame, running, selection, onSelect, t,
       let frame: FrameState | null = null
       let isRunning = false
       let lastLcd = new Map<string, string>()
+      let lcdPainted = false
+      /**
+       * Every value the simulation sets on the scene (glows, halos, servo horns, buzzer rings,
+       * the PIR lamp, the board's LEDs). A frame that changes none of them looks exactly like
+       * the last one, so there is nothing to draw.
+       */
+      const looks = (): number[] => {
+        const out: number[] = []
+        for (const b of builtParts.values()) {
+          for (const g of b.glow) out.push(g.emissiveIntensity)
+          const halo = b.live.halo as InstanceType<typeof THREE.Sprite> | undefined
+          if (halo) {
+            const m = halo.material
+            out.push(m.opacity, halo.scale.x, halo.scale.y, halo.scale.z, m.color.r, m.color.g, m.color.b)
+          }
+          const rgbMat = b.live.rgb as InstanceType<typeof THREE.MeshStandardMaterial> | undefined
+          if (rgbMat) out.push(rgbMat.emissive.r, rgbMat.emissive.g, rgbMat.emissive.b)
+          const horn = b.live.horn as InstanceType<typeof THREE.Object3D> | undefined
+          if (horn) out.push(horn.rotation.y)
+          const ring = b.live.ring as InstanceType<typeof THREE.Mesh> | undefined
+          if (ring) out.push((ring.material as InstanceType<typeof THREE.MeshBasicMaterial>).opacity)
+          const lamp = b.live.lamp as InstanceType<typeof THREE.MeshStandardMaterial> | undefined
+          if (lamp) out.push(lamp.emissiveIntensity)
+        }
+        for (const l of boardLeds) out.push(l.mat.emissive.r, l.mat.emissive.g, l.mat.emissive.b, l.mat.emissiveIntensity)
+        return out
+      }
       const applyFrame = () => {
         for (const b of builtParts.values()) {
           const id = b.part.id
@@ -595,6 +622,7 @@ export function Bench3D({ doc, onChange, frame, running, selection, onSelect, t,
             if (lastLcd.get(id) !== key) {
               labKit.paintScreen(screen, state ?? null)
               lastLcd.set(id, key)
+              lcdPainted = true
             }
           }
         }
@@ -661,8 +689,11 @@ export function Bench3D({ doc, onChange, frame, running, selection, onSelect, t,
           frame = f
           isRunning = r
           if (!f) lastLcd = new Map()
+          const before = looks()
+          lcdPainted = false
           applyFrame()
-          dirty = true
+          const after = looks()
+          if (lcdPainted || before.length !== after.length || before.some((x, i) => x !== after[i])) dirty = true
         },
         setSelection: (s) => {
           selected = s
