@@ -98,52 +98,64 @@ export function solve(elements: Element[], ground: string, previous?: Map<string
   const v = new Float64Array(n)
   if (previous) for (const [name, k] of index) v[k] = previous.get(name) ?? 0
   const diodes = elements.filter((e): e is Element & { t: 'd' } => e.t === 'd')
-  const vd = diodes.map((d) => {
-    const a = node(d.a)
-    const k = node(d.k)
+  // Node numbers of each diode's legs, looked up once instead of on every iteration.
+  const anodes = diodes.map((d) => node(d.a))
+  const cathodes = diodes.map((d) => node(d.k))
+  const vd = diodes.map((_, j) => {
+    const a = anodes[j]
+    const k = cathodes[j]
     return (a >= 0 ? v[a] : 0) - (k >= 0 ? v[k] : 0)
   })
 
+  const stampInto = (A: Float64Array[], x: number, y: number, g: number) => {
+    if (x >= 0) A[x][x] += g
+    if (y >= 0) A[y][y] += g
+    if (x >= 0 && y >= 0) {
+      A[x][y] -= g
+      A[y][x] -= g
+    }
+  }
+  const injectInto = (b: Float64Array, x: number, i: number) => {
+    if (x >= 0) b[x] += i
+  }
+
+  // Resistors and sources are the same on every Newton iteration: their part of the
+  // system is built once, in the same order of additions as before, and copied.
+  const linA = Array.from({ length: n }, () => new Float64Array(n))
+  const linB = new Float64Array(n)
+  for (let k = 0; k < n; k++) linA[k][k] += GMIN
+  for (const e of elements) {
+    if (e.t === 'r') stampInto(linA, node(e.a), node(e.b), 1 / Math.max(e.ohms, 1e-4))
+    else if (e.t === 'src') {
+      const g = 1 / Math.max(e.ohms, 1e-4)
+      stampInto(linA, node(e.n), -1, g)
+      injectInto(linB, node(e.n), e.volts * g)
+    }
+  }
+  // Work buffers, reused by every iteration (gauss() reorders the rows of A in place).
+  const A = Array.from({ length: n }, () => new Float64Array(n))
+  const b = new Float64Array(n)
+
   let converged = diodes.length === 0
   for (let iter = 0; iter < 120; iter++) {
-    const A = Array.from({ length: n }, () => new Float64Array(n))
-    const b = new Float64Array(n)
-    const stamp = (x: number, y: number, g: number) => {
-      if (x >= 0) A[x][x] += g
-      if (y >= 0) A[y][y] += g
-      if (x >= 0 && y >= 0) {
-        A[x][y] -= g
-        A[y][x] -= g
-      }
-    }
-    const inject = (x: number, i: number) => {
-      if (x >= 0) b[x] += i
-    }
-    for (let k = 0; k < n; k++) A[k][k] += GMIN
-    for (const e of elements) {
-      if (e.t === 'r') stamp(node(e.a), node(e.b), 1 / Math.max(e.ohms, 1e-4))
-      else if (e.t === 'src') {
-        const g = 1 / Math.max(e.ohms, 1e-4)
-        stamp(node(e.n), -1, g)
-        inject(node(e.n), e.volts * g)
-      }
-    }
+    for (let r = 0; r < n; r++) A[r].set(linA[r])
+    b.set(linB)
     diodes.forEach((d, j) => {
       const { i, g } = diode(vd[j], d.is, d.nvt)
-      const a = node(d.a)
-      const k = node(d.k)
-      stamp(a, k, g)
+      const a = anodes[j]
+      const k = cathodes[j]
+      stampInto(A, a, k, g)
       const ieq = i - g * vd[j]
-      inject(a, -ieq)
-      inject(k, ieq)
+      injectInto(b, a, -ieq)
+      injectInto(b, k, ieq)
     })
     const x = gauss(A, b)
     v.set(x)
     if (!diodes.length) break
     let worst = 0
-    diodes.forEach((d, j) => {
-      const a = node(d.a)
-      const k = node(d.k)
+    diodes.forEach((_, j) => {
+      const a = anodes[j]
+      const k = cathodes[j]
       const target = (a >= 0 ? v[a] : 0) - (k >= 0 ? v[k] : 0)
       // Damped step: a diode's voltage moves at most 0.25 V per iteration upwards.
       const step = target - vd[j]

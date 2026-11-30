@@ -120,6 +120,7 @@ export class Board implements Hardware {
     this.constants = this.profile.constants
     this.n = this.profile.pinNames.length
     this.labels = new Map(this.profile.headers.map((h) => [h.terminal, h.label]))
+    this.pinTerms = Array.from({ length: this.n }, (_, p) => this.term(this.profile.pinNames[p] ?? `G${p}`))
     const fill = <T,>(v: T) => Array<T>(this.n).fill(v)
     this.mode = fill<PinMode>(0)
     this.level = fill(0)
@@ -141,8 +142,11 @@ export class Board implements Hardware {
     return `${this.profile.prefix}.${name}`
   }
 
+  /** Terminal names of the pins, built once: the circuit asks for them many times a frame. */
+  private readonly pinTerms: string[]
+
   private pinTerminal(p: number) {
-    return this.term(this.profile.pinNames[p] ?? `G${p}`)
+    return this.pinTerms[p] ?? this.term(this.profile.pinNames[p] ?? `G${p}`)
   }
 
   private pinLabel(p: number) {
