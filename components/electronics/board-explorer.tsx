@@ -235,9 +235,14 @@ export function BoardExplorer({ board, t, lang }: { board: Board3DId; t: Electro
         }
       }
 
+      // The scene is drawn only when the picture can differ from the last one drawn:
+      // the camera moved, parts rose or sank, an LED switched, a part lit up, the size changed.
+      let dirty = true
+
       let selectedId: string | null = null
       let hoverId: string | null = null
       const paint = () => {
+        dirty = true
         for (const [id, mats] of partMats) {
           const sel = id === selectedId
           const hov = id === hoverId && !sel
@@ -343,14 +348,20 @@ export function BoardExplorer({ board, t, lang }: { board: Board3DId; t: Electro
         setSlots(next)
       }
 
+      // The stage's size, kept here so the frame loop never asks the layout for it.
+      let width = 0
+      let height = 0
       const resize = () => {
         const w = el.clientWidth
         const h = el.clientHeight
+        width = w
+        height = h
         renderer.setSize(w, h, false)
         renderer.domElement.style.width = `${w}px`
         renderer.domElement.style.height = `${h}px`
         camera.aspect = w / Math.max(1, h)
         camera.updateProjectionMatrix()
+        dirty = true
       }
       const ro = new ResizeObserver(() => {
         resize()
@@ -372,6 +383,16 @@ export function BoardExplorer({ board, t, lang }: { board: Board3DId; t: Electro
       io.observe(el)
 
       const clock = new THREE.Clock()
+      // What the last drawn picture was made from.
+      const drawnCamera = new THREE.Matrix4()
+      const drawnProjection = new THREE.Matrix4()
+      let drawnExplode = Number.NaN
+      let drawnLeds = -1
+      // What each label was last given, so unchanged labels are not restyled every frame.
+      const shown = new WeakMap<HTMLSpanElement, { transform: string; opacity: string }>()
+      const setAttr = (node: Element, name: string, value: string) => {
+        if (node.getAttribute(name) !== value) node.setAttribute(name, value)
+      }
       let frameId = 0
       const loop = () => {
         frameId = requestAnimationFrame(loop)
@@ -389,22 +410,43 @@ export function BoardExplorer({ board, t, lang }: { board: Board3DId; t: Electro
           g.position.y = home.y + explodeNow * (built.lift.get(id) ?? 10)
         }
         // The board is powered: the power LED is on, the built-in LED blinks like Blink.
-        for (const l of ledMats) {
+        let leds = 0
+        ledMats.forEach((l, i) => {
           const blink = l.part && built.blink.includes(l.part)
           const on = blink ? Math.sin(time * Math.PI) > 0 : l.part === 'on' || l.part === 'pwr'
           l.mat.emissive.setHex(l.color)
           l.mat.emissiveIntensity = on ? 2.4 : 0.05
-        }
+          if (on) leds += 2 ** i
+        })
         controls.update()
-        renderer.render(scene, camera)
-        const w = el.clientWidth
-        const h = el.clientHeight
+        camera.updateMatrixWorld()
+        if (
+          dirty ||
+          leds !== drawnLeds ||
+          explodeNow !== drawnExplode ||
+          !camera.matrixWorld.equals(drawnCamera) ||
+          !camera.projectionMatrix.equals(drawnProjection)
+        ) {
+          renderer.render(scene, camera)
+          dirty = false
+          drawnLeds = leds
+          drawnExplode = explodeNow
+          drawnCamera.copy(camera.matrixWorld)
+          drawnProjection.copy(camera.projectionMatrix)
+        }
+        const w = width
+        const h = height
         for (const id of partIds) {
           const span = labelEls.current[id]
           const p = anchorScreen(id, w, h)
           if (!span || !p) continue
-          span.style.transform = `translate(-50%, -100%) translate(${p.x}px, ${p.y - 6}px)`
-          span.style.opacity = p.visible ? '' : '0'
+          const transform = `translate(-50%, -100%) translate(${p.x}px, ${p.y - 6}px)`
+          const opacity = p.visible ? '' : '0'
+          const last = shown.get(span)
+          if (last && last.transform === transform && last.opacity === opacity) continue
+          span.style.transform = transform
+          span.style.opacity = opacity
+          shown.set(span, { transform, opacity })
         }
         // Leaders from the callout cards to their parts, with an elbow near the card.
         if (calloutsRef.current)
@@ -416,9 +458,9 @@ export function BoardExplorer({ board, t, lang }: { board: Board3DId; t: Electro
             const sx = s.side === 'left' ? s.x + CARD_W : s.x
             const sy = s.y + CARD_H / 2
             const ex = s.side === 'left' ? sx + 28 : sx - 28
-            line.setAttribute('d', `M${sx} ${sy} H${ex} L${p.x} ${p.y}`)
-            dot.setAttribute('cx', String(p.x))
-            dot.setAttribute('cy', String(p.y))
+            setAttr(line, 'd', `M${sx} ${sy} H${ex} L${p.x} ${p.y}`)
+            setAttr(dot, 'cx', String(p.x))
+            setAttr(dot, 'cy', String(p.y))
           }
       }
       loop()
