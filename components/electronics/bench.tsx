@@ -281,6 +281,43 @@ const Breadboard = memo(function Breadboard() {
   )
 })
 
+type Terminal = { terminal: string; x: number; y: number }
+
+/**
+ * The clickable spots of sockets and free legs. Kept apart from the bench so the
+ * hundreds of breadboard holes are not re-rendered on every frame of a running sketch.
+ */
+const TerminalSpots = memo(function TerminalSpots({
+  list,
+  wiringFrom,
+  hover,
+  onDown,
+  setHover,
+}: {
+  list: Terminal[]
+  wiringFrom: string | null
+  hover: string | null
+  onDown: (e: React.PointerEvent, terminal: string) => void
+  setHover: React.Dispatch<React.SetStateAction<string | null>>
+}) {
+  return list.map((term) => (
+    <circle
+      key={term.terminal}
+      cx={term.x}
+      cy={term.y}
+      r={4.2}
+      fill={term.terminal === wiringFrom ? '#1a73e8' : 'transparent'}
+      stroke={hover === term.terminal ? '#1a73e8' : 'none'}
+      strokeWidth={1.5}
+      className="cursor-crosshair"
+      onPointerDown={(e) => onDown(e, term.terminal)}
+      onPointerEnter={() => setHover(term.terminal)}
+      onPointerLeave={() => setHover((h) => (h === term.terminal ? null : h))}
+      data-terminal={term.terminal}
+    />
+  ))
+})
+
 // ── The bench ───────────────────────────────────────────────────────────
 
 interface BenchProps {
@@ -454,22 +491,11 @@ export function Bench({ doc, onChange, frame, running, selection, onSelect, t }:
     return `M${a.x} ${a.y} Q${mx} ${my} ${b.x} ${b.y}`
   }
 
-  const hit = (term: { terminal: string; x: number; y: number }) => (
-    <circle
-      key={term.terminal}
-      cx={term.x}
-      cy={term.y}
-      r={4.2}
-      fill={term.terminal === wiringFrom ? '#1a73e8' : 'transparent'}
-      stroke={hover === term.terminal ? '#1a73e8' : 'none'}
-      strokeWidth={1.5}
-      className="cursor-crosshair"
-      onPointerDown={(e) => onTerminal(e, term.terminal)}
-      onPointerEnter={() => setHover(term.terminal)}
-      onPointerLeave={() => setHover((h) => (h === term.terminal ? null : h))}
-      data-terminal={term.terminal}
-    />
-  )
+  // A stable handler for the memoized spots that always runs the latest onTerminal.
+  const onTerminalRef = useRef(onTerminal)
+  onTerminalRef.current = onTerminal
+  const terminalDown = useCallback((e: React.PointerEvent, terminal: string) => onTerminalRef.current(e, terminal), [])
+  const spots = { wiringFrom, hover, onDown: terminalDown, setHover }
   const sockets = useMemo(() => [...board.headers, ...BB_HOLES], [board.headers])
 
   const hoverPoint = hover ? terminals.find((x) => x.terminal === hover) : null
@@ -519,7 +545,7 @@ export function Bench({ doc, onChange, frame, running, selection, onSelect, t }:
         </g>
 
         {/* Sockets under the parts: a part covers the holes it sits on. */}
-        {sockets.map(hit)}
+        <TerminalSpots list={sockets} {...spots} />
 
         {parts.map((part) => {
           const selected = selection?.kind === 'part' && selection.id === part.id
@@ -587,7 +613,7 @@ export function Bench({ doc, onChange, frame, running, selection, onSelect, t }:
           <line x1={wiringStart.x} y1={wiringStart.y} x2={pointer.x} y2={pointer.y} stroke="#1a73e8" strokeWidth={2.4} strokeDasharray="5 4" pointerEvents="none" />
         )}
 
-        {freeLegs.map(hit)}
+        <TerminalSpots list={freeLegs} {...spots} />
 
         {hover && hoverPoint && !drag && (
           <g pointerEvents="none">
