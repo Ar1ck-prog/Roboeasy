@@ -435,6 +435,20 @@ export function terminalPoint(terminal: string, parts: Part[], board: BoardId = 
   return leg ? { x: leg.x, y: leg.y } : null
 }
 
+/**
+ * Removes a part (with the wires on its legs) or a wire. The rest of the
+ * document stays as it is, the board choice included.
+ */
+export function removeFromDoc(doc: CircuitDoc, what: { kind: 'part' | 'wire'; id: string }): CircuitDoc {
+  if (what.kind === 'wire') return { ...doc, wires: doc.wires.filter((w) => w.id !== what.id) }
+  const prefix = `${what.id}.`
+  return {
+    ...doc,
+    parts: doc.parts.filter((p) => p.id !== what.id),
+    wires: doc.wires.filter((w) => !w.a.startsWith(prefix) && !w.b.startsWith(prefix)),
+  }
+}
+
 // ── Nets ────────────────────────────────────────────────────────────────
 
 /** Joins terminals that are one conductor: strips, the board's own bonds, legs in holes, wires. */

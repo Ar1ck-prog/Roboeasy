@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest'
 
-import type { CircuitDoc, Part } from '@/lib/electronics/board'
+import { type CircuitDoc, type Part, removeFromDoc } from '@/lib/electronics/board'
 import { canRedo, canUndo, createHistory, record, redo, replace, sameLayout, undo } from '@/lib/electronics/history'
 
 const led: Part = { id: 'led1', type: 'led', x: 400, y: 90, rot: 0, props: { color: 'red' } }
@@ -70,5 +70,16 @@ describe('lab history (undo / redo)', () => {
     expect(sameLayout(withLed, { parts: [{ ...led, props: { color: 'blue' } }], wires: [] })).toBe(false)
     expect(sameLayout(rotated, wired)).toBe(false)
     expect(sameLayout(empty, { ...empty, board: 'esp32' })).toBe(false)
+  })
+})
+
+describe('removing from the bench', () => {
+  it('keeps the board: an ESP32 bench stays an ESP32 bench', () => {
+    const doc: CircuitDoc = { board: 'esp32', parts: [led], wires: [{ id: 'w1', a: 'esp.G2', b: 'led1.a', color: '#d93025' }, { id: 'w2', a: 'esp.3V3', b: 'bb.tp1', color: '#d93025' }] }
+    const noLed = removeFromDoc(doc, { kind: 'part', id: 'led1' })
+    expect(noLed.board).toBe('esp32')
+    expect(noLed.parts).toEqual([])
+    expect(noLed.wires.map((w) => w.id)).toEqual(['w2'])
+    expect(removeFromDoc(doc, { kind: 'wire', id: 'w2' })).toMatchObject({ board: 'esp32', parts: [led], wires: [{ id: 'w1' }] })
   })
 })

@@ -23,6 +23,7 @@ import {
   boardPin,
   legPoints,
   pinNumber,
+  removeFromDoc,
   socketAtPoint,
   terminalPoint,
 } from '@/lib/electronics/board'
@@ -653,12 +654,4 @@ export function Bench({ doc, onChange, frame, running, selection, onSelect, t, h
 }
 
 /** Removes the selected part (with its wires) or wire. */
-export function removeSelection(doc: CircuitDoc, selection: NonNullable<Selection>): CircuitDoc {
-  if (selection.kind === 'wire') return { ...doc, wires: doc.wires.filter((w) => w.id !== selection.id) }
-  const prefix = `${selection.id}.`
-  return {
-    ...doc,
-    parts: doc.parts.filter((p) => p.id !== selection.id),
-    wires: doc.wires.filter((w) => !w.a.startsWith(prefix) && !w.b.startsWith(prefix)),
-  }
-}
+export const removeSelection = (doc: CircuitDoc, selection: NonNullable<Selection>): CircuitDoc => removeFromDoc(doc, selection)
