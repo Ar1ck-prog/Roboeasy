@@ -1,5 +1,21 @@
 # Changelog
 
+## 2.2.0
+
+### Electronics: ideas from five reference sites, rebuilt in «Конструктор»
+Inventory and decisions: `docs/audit/visual-borrow.md`.
+
+- Board pages (`/electronics/uno`, `/electronics/esp32`): numbered sections 01–05 with a sticky anchor row that marks the section on screen, a skip link to the lessons and «Back to top».
+- 3D board: a bottom view and «Flip over»; keyboard control of the scene (W A S D, Q / E, + / −) with a hint line under it; a «Keyboard shortcuts» dialog (button or `?`); a Skeleton while the scene loads.
+- Quiz «Find the part»: a hint and a skip, neither scores.
+- «Assemble the board»: the parts lie on a tray beside the board; drag each onto its footprint, or pick a part and then a numbered place (tap or keyboard). Soldering glow, first-try score, a hint outline after a miss. Logic in `lib/electronics/assembly.ts`.
+- Comparison of the Uno and the ESP32 (`lib/electronics/board-facts.ts`, tested against the specifications tab), with a plain-words 3.3 V / 5 V warning; a table on wide screens, cards on phones and tablets.
+- Lab: a lesson rail with numbers, checks and «N of 12»; mission tabs Overview / Pinout / Example / Parameters, with the mission's pins ringed on the 2D and 3D bench; «Show solution» became «Open in the editor» in the Example tab.
+- Lab: «Check before power-up» (`lib/electronics/precheck.ts`): a loose leg, a wire to nowhere, an LED without a resistor, 5 V on an ESP32 pin, a supply wired to GND, plus a short dry run that reuses the simulator's fault rules. Shown on Run (the run is not blocked) and on demand; an item selects the place on the bench.
+- Lab: undo and redo of parts and wires (buttons, Ctrl+Z, Ctrl+Y, Ctrl+Shift+Z), 100 steps (`lib/electronics/history.ts`).
+- Fixed: deleting a part on the ESP32 bench switched the bench back to the Uno.
+- Tests: assembly, check before power-up (every mission's reference circuit passes clean), history, board facts, scene keys, mission pins and texts, dictionary parity of ru/kk/en; e2e for the board page and the lab features.
+
 ## 2.1.0
 
 ### LEGO WeDo 2.0 for ages 6–9

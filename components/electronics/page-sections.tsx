@@ -1,6 +1,6 @@
 'use client'
 
-import { type ReactNode, useEffect, useState } from 'react'
+import { type ReactNode, useEffect, useRef, useState } from 'react'
 import { ArrowUp } from 'lucide-react'
 
 import { cn } from '@/lib/utils'
@@ -18,8 +18,8 @@ export interface PageSection {
 
 const num = (i: number) => String(i + 1).padStart(2, '0')
 
-/** Sections get room for the sticky header and the anchor row when jumped to. */
-export const sectionScroll = 'scroll-mt-[calc(var(--header-h)+72px)]'
+/** Room for the anchor row when a section is jumped to (the page's scroll-padding already makes room for the header). */
+export const sectionScroll = 'scroll-mt-16'
 
 /** The number badge of a section: a small brick with a thick outline. */
 export function SectionNumber({ n, className }: { n: number; className?: string }) {
@@ -53,7 +53,8 @@ export function NumberedSection({
   className?: string
 }) {
   return (
-    <section id={id} aria-labelledby={`${id}-title`} className={cn('grid gap-4', sectionScroll, className)} data-section={id}>
+    // tabIndex -1: a skip link or an anchor moves the keyboard focus here, not only the scroll.
+    <section id={id} tabIndex={-1} aria-labelledby={`${id}-title`} className={cn('grid gap-4 outline-none', sectionScroll, className)} data-section={id}>
       <header className="grid gap-1.5">
         <h2 id={`${id}-title`} className="m-0 flex items-center gap-3 text-2xl md:text-3xl">
           <SectionNumber n={n} />
@@ -66,41 +67,53 @@ export function NumberedSection({
   )
 }
 
-/** The id of the section that is on screen, from an IntersectionObserver; a click marks its target at once. */
-function useCurrentSection(ids: string[]) {
+/**
+ * The section being read: the last one whose top has passed the bottom edge of
+ * the anchor row (or the last one at the very bottom of the page). Follows the
+ * scroll on the next animation frame; a click marks its target at once.
+ */
+function useCurrentSection(ids: string[], nav: React.RefObject<HTMLElement | null>) {
   const [current, setCurrent] = useState(ids[0] ?? '')
   const key = ids.join('|')
   useEffect(() => {
     const list = key.split('|')
-    const visible = new Map<string, number>()
-    const io = new IntersectionObserver(
-      (entries) => {
-        for (const e of entries) visible.set(e.target.id, e.isIntersecting ? e.intersectionRatio : 0)
-        // The first section (in page order) that is on screen wins; at the very bottom, the last one.
-        const atBottom = window.innerHeight + window.scrollY >= document.documentElement.scrollHeight - 4
-        const first = atBottom ? list[list.length - 1] : list.find((id) => (visible.get(id) ?? 0) > 0)
-        if (first) setCurrent(first)
-      },
-      // A band under the header and the anchor row: a section counts while it crosses it.
-      { rootMargin: '-140px 0px -45% 0px', threshold: [0, 0.01, 0.25, 0.5] },
-    )
-    for (const id of list) {
-      const el = document.getElementById(id)
-      if (el) io.observe(el)
+    let frame = 0
+    const update = () => {
+      frame = 0
+      const line = (nav.current?.getBoundingClientRect().bottom ?? 140) + 40
+      const atBottom = window.innerHeight + window.scrollY >= document.documentElement.scrollHeight - 4
+      let pick = list[0]
+      for (const id of list) {
+        const el = document.getElementById(id)
+        if (el && el.getBoundingClientRect().top <= line) pick = id
+      }
+      setCurrent(atBottom ? list[list.length - 1] : pick)
     }
-    return () => io.disconnect()
-  }, [key])
+    const schedule = () => {
+      if (!frame) frame = requestAnimationFrame(update)
+    }
+    update()
+    window.addEventListener('scroll', schedule, { passive: true })
+    window.addEventListener('resize', schedule)
+    return () => {
+      cancelAnimationFrame(frame)
+      window.removeEventListener('scroll', schedule)
+      window.removeEventListener('resize', schedule)
+    }
+  }, [key, nav])
   return [current, setCurrent] as const
 }
 
 /** The sticky anchor row. On a phone it scrolls sideways. */
 export function SectionNav({ sections, label }: { sections: PageSection[]; label: string }) {
-  const [current, setCurrent] = useCurrentSection(sections.map((s) => s.id))
+  const ref = useRef<HTMLElement>(null)
+  const [current, setCurrent] = useCurrentSection(
+    sections.map((s) => s.id),
+    ref,
+  )
   return (
-    <nav
-      aria-label={label}
-      className="sticky top-(--header-h) z-40 -mx-(--gutter) border-b-(length:--stroke-thin) border-border bg-(--bg)/92 px-(--gutter) py-2 backdrop-blur-sm"
-    >
+    // min-w-0: as a grid item the row must not grow to the width of its pills (it scrolls instead).
+    <nav ref={ref} aria-label={label} className="sticky top-(--header-h) z-40 min-w-0 border-b-(length:--stroke-thin) border-border bg-(--bg)/92 py-2 backdrop-blur-sm">
       <ol className="m-0 flex list-none gap-1.5 overflow-x-auto p-0 pb-0.5">
         {sections.map((s, i) => {
           const on = s.id === current

@@ -48,3 +48,63 @@ All five sites were opened in a real browser (the built-in browser of the Claude
 - **P2 G (Blueprint scene), H (scene settings), I (hover cards), J (3D teaser on the landing), K (Blocks → C++ in the lab)** and **P3 L, M, N** were not done: the brief says to finish and verify all of P1 first, and «fewer, but perfect». P1 was large (six features across the board page and the lab). Plans for the next steps are in the final report.
 - **Prices of boards and kits** (Robotics Lab, Constructa): we do not publish prices we cannot verify.
 - **Boards we do not have** (Nano, Mega, Pico, …): the comparison lists only Uno and ESP32, the boards that exist in our lab and 3D pages.
+
+## Skills and tools
+
+| Skill / tool | Source | Stars / status | Why | Where used |
+|---|---|---|---|---|
+| `code-review` | built into Claude Code | official | review of the branch diff | final review (6 minor findings, all fixed) |
+| `run` / built-in browser pane | built into the Claude desktop app | official | open the reference sites and our pages | phase 2, visual checks |
+| `@playwright/test` + `@axe-core/playwright` | already in `devDependencies` (Microsoft, Deque) | official | screenshots, e2e, accessibility scan | `scripts/audit/visual-borrow-shots.mts`, `tests/e2e/electronics.spec.ts`, axe runs |
+| `frontend-design` plugin | `anthropics/claude-plugins-official` | official | design quality checklist | offered for install (needs the user's click); the work followed `docs/design-system.md` instead |
+
+Nothing was downloaded or installed into the project; no third-party skills.
+
+## What was built (P1, all six items)
+
+| Item | Where |
+|---|---|
+| A. Numbered sections, sticky anchor row, skip link, back to top | `components/electronics/page-sections.tsx`, `board-page.tsx` |
+| B. Bottom view, flip over, «Assemble the board», Skeleton loading | `board-explorer.tsx`, `lib/electronics/assembly.ts` |
+| C. Comparison of boards, 3.3 V / 5 V note, cards on phones | `board-compare.tsx`, `lib/electronics/board-facts.ts` |
+| D. Check before power-up, highlight on the 2D and 3D bench | `lib/electronics/precheck.ts`, `lab.tsx` |
+| E. Lesson rail with N/12, mission tabs, pins ringed on the bench | `lesson-rail.tsx`, `lab.tsx`, `bench.tsx`, `bench3d.tsx`, `missions.ts` |
+| F. Keyboard scene control, shortcuts dialog, undo / redo | `lib/electronics/scene-keys.ts`, `shortcuts-dialog.tsx`, `lib/electronics/history.ts` |
+
+Also: the quiz got a hint and a skip; a bug where deleting a part on the ESP32 bench switched it to the Uno was fixed (`removeFromDoc`).
+
+## Checks
+
+- Unit tests: new `electronics-assembly`, `electronics-history`, `electronics-board-facts`, `electronics-scene-keys`, `i18n-parity`; extended `electronics-circuit` (every check fires on its circuit, all 12 reference circuits pass clean) and `electronics-missions` (pins and texts in three languages).
+- E2E: two new scenarios in `tests/e2e/electronics.spec.ts`; the two existing lab scenarios now use the Example tab.
+- Axe (serious / critical) on the board page (explore, quiz, assembly), the lab (pins tab, check, example, shortcuts), light and dark, and `kk` at 375 px: nothing in the new UI. One remaining finding is site-wide and outside this work: the mentor chat button's `aria-label` does not contain its visible text.
+- WebGL: in and out of the board page five times: no «Too many active WebGL contexts», no canvases left behind.
+- No horizontal scroll at 375 / 768 / 1440 px on the board pages and the lab (one at 768 px was found and fixed).
+- First-load JS (gzip, measured from the prerendered HTML of `next build`): `/ru` 266.4 → 266.4 KB (0 %); `/ru/electronics` 303.2 → 303.6; board pages 304.2 → 331.1 (+8.8 %); lab 333.9 → 354.1 (+6 %). three.js stays a dynamic import.
+
+## Decisions taken without asking
+
+- Branch from `optimization` (not `main`): the 3D files had just been optimised there and would conflict otherwise. A PR to `main` will include those commits too.
+- The site already has a skip link «to content» as the first Tab stop; the page's own «To the lessons» is the first stop inside the main content.
+- The comparison lists only the Uno and the ESP32 (the boards we have), no prices.
+- The ESP32 board page shows the lessons with a note: the missions run on the Uno for now.
+- Pins of a mission ring on the bench only while its «Pinout» tab is open.
+- The check before power-up never blocks the run, and the dry run is limited to 1 s of board time and 2 ms of real time per step.
+- The pre-existing `traffic` starter test (5 s timeout, 6–8 s on a busy machine) got an explicit 30 s timeout; the assertion is unchanged.
+- Lesson links on the board page do not prefetch (12 links to one page): in dev they queued ahead of the real navigation.
+- Prettier: new files are formatted; files that were not Prettier-clean before (`missions.ts`, `lab.tsx`, `bench*.tsx`, the dictionary) were not reformatted, to keep the diff readable.
+
+## For a human to check
+
+- Kazakh texts (all new keys in `lib/i18n/electronics.ts`: `page`, `assembly`, `compare`, `precheck`, `keys`, `lessons`, the `overview` / `pins` of each mission).
+- The comparison numbers against the datasheets (they match the «Specifications» tab, which is the source).
+- Assembly on a real tablet: dragging small parts (LEDs) with a finger, and the 24 px numbered places close together on the Uno.
+- 3D performance on a weak phone with the tray of 15 parts.
+
+## Next steps (P2 / P3 not done)
+
+- I (hover-replay cards on the landing): reuse the `#how` illustrations, CSS keyframes on `transform`/`opacity` restarted by toggling a class on `pointerenter`/`focus`, a static last frame under `prefers-reduced-motion`. No JS weight on the first screen.
+- G (Blueprint) and H (scene settings): a `theme` switch for `buildWorkbench` (grid mat in `--ink-*` / `--sky-*`) and a settings popover stored as `roboeasy:scene:v1`.
+- J (3D teaser): `next/dynamic` + IntersectionObserver around `BoardExplorer`'s stage with a poster image; must stay below the fold.
+- K (Blocks → C++): a Blockly toolbox for the subset of `lib/electronics/lang.ts`, generated code parsed by our interpreter in tests.
+- N (ESP32 Wi-Fi / touch lessons): the interpreter has no radio; touch pins could be simulated as a capacitance prop on a part. Needs a design pass first.

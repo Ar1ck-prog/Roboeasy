@@ -180,10 +180,13 @@ test('board page: sections, bottom view, assembly, comparison, then the lab: che
   const top = await page.locator('#compare-title').evaluate((el) => el.getBoundingClientRect().top)
   expect(top).toBeGreaterThan(110)
 
-  // The comparison: a real table, the 3.3 V warning, and «Open in the lab» for each board.
+  // The comparison: a real table from 1024 px, a card per board below; the 3.3 V warning either way.
+  const wide = (page.viewportSize()?.width ?? 0) >= 1024
   const table = page.getByTestId('board-compare')
-  await expect(table.getByRole('rowheader', { name: /ESP32 DevKit V1/ })).toBeVisible()
-  await expect(table.locator('[data-board-row="esp32"]')).toContainText('3,3 В')
+  const row = (id: string) => (wide ? table.locator(`[data-board-row="${id}"]`) : page.locator(`[data-board-card="${id}"]`))
+  if (wide) await expect(table.getByRole('rowheader', { name: /ESP32 DevKit V1/ })).toBeVisible()
+  else await expect(table).toBeHidden()
+  await expect(row('esp32')).toContainText('3,3 В')
   await expect(page.getByTestId('logic-warning')).toContainText('3,3 В и 5 В')
 
   // Bottom view: the board turns over.
@@ -213,7 +216,7 @@ test('board page: sections, bottom view, assembly, comparison, then the lab: che
 
   // To the lab from the comparison.
   await page.locator('#compare').scrollIntoViewIfNeeded()
-  await page.getByTestId('board-compare').locator('[data-board-row="uno"]').getByRole('link', { name: 'В лабораторию' }).click()
+  await row('uno').getByRole('link', { name: 'В лабораторию' }).click()
   await expect(page).toHaveURL(/\/ru\/electronics\/lab$/, { timeout: 30_000 })
 
   // Check before power-up: a new LED touches nothing.

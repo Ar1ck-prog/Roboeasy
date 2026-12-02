@@ -53,6 +53,13 @@ The controller uses the [LEGO SPIKE Prime protocol](https://lego.github.io/spike
 - Routes: `/path` (home, onboarding), `/learn`, `/learn/[track]`, `/learn/[track]/[lesson]`, `/learn/placement`, `/review`, `/path/challenge`, `/play` (games: `/play/maze`, `/play/puzzle`, `/play/memory`, `/play/blitz`), `/garage`, `/library`, `/profile`, `/cert/[code]`, `/privacy`, `/parents`, `/sandbox` (AI studio), `/compete` (FLL), `/compete/simulator` (FLL field simulator: BIOGLOW field with the team's mat picture shared with the FLL coach, runs from missions or blocks, a 2:30 match and the season score sheet), `/ai` (the generator's landing), `/admin` (hidden in production).
 - Privacy and child safety: `docs/privacy.md` (draft for legal review).
 
+## Electronics (Arduino Uno, ESP32)
+
+- `/[lang]/electronics` hub, `/[lang]/electronics/uno` and `/esp32` board pages, `/[lang]/electronics/lab` lab. Texts: `lib/i18n/electronics.ts` (ru/kk/en).
+- Board pages are cut into numbered sections with a sticky anchor row: the 3D board (views from four sides, flip over, take apart, keyboard control), the parts / pinout / specifications, the quiz «Find the part» and the «Assemble the board» game, the lessons with progress, and the Uno / ESP32 comparison.
+- The lab: a breadboard in 2D and 3D, code editor, serial monitor and 12 missions with autochecks (`lib/electronics/missions.ts`), each with Overview, Pinout (pins ringed on the bench), Example and Parameters. «Check before power-up» (`lib/electronics/precheck.ts`), undo / redo (`lib/electronics/history.ts`) and a shortcuts dialog (`?`).
+- Under the hood: our own C++ subset interpreter (`lib/electronics/lang.ts`, `interpreter.ts`) and a DC circuit solver (`circuit.ts`, `sim.ts`).
+
 ## RoboEasy 2.0
 
 What was added (full list in `CHANGELOG.md`):

@@ -353,19 +353,26 @@ export function BoardExplorer({ board, t, lang }: { board: Board3DId; t: Electro
       outlineBox.renderOrder = 10
       outlineBox.visible = false
       scene.add(outlineBox)
-      /** Lays the parts out on a tray to the right of the board, in rows; returns the tray's middle (x, z). */
-      const layoutTray = (order: string[]) => {
+      /**
+       * Lays the parts out on a tray in rows: to the right of the board on a wide stage, in front of it on a
+       * narrow (portrait) one, so the board stays in view. Returns the tray's middle (x, z).
+       */
+      const layoutTray = (order: string[], beside: boolean) => {
         trayAt.clear()
         const gap = 6
         const left = built.size.L / 2 + 16
-        const maxRow = Math.max(80, built.size.L * 1.6)
+        const maxRow = beside ? Math.max(80, built.size.L * 1.6) : Math.max(70, built.size.L * 1.15)
+        const top = beside ? -built.size.W / 2 - 4 : built.size.W / 2 + 14
         let x = 0
-        let z = -built.size.W / 2 - 4
+        let z = top
         let rowDepth = 0
         let row: { id: string; w: number }[] = []
-        let right = left
+        let minX = Infinity
+        let maxX = -Infinity
         const flush = () => {
-          let cx = left
+          const width = row.reduce((n, r) => n + r.w, 0) + gap * Math.max(0, row.length - 1)
+          let cx = beside ? left : -width / 2
+          minX = Math.min(minX, cx)
           for (const r of row) {
             const box = homeBox.get(r.id)!
             const c = box.getCenter(new THREE.Vector3())
@@ -373,7 +380,7 @@ export function BoardExplorer({ board, t, lang }: { board: Board3DId; t: Electro
             trayAt.set(r.id, new THREE.Vector3(cx + r.w / 2 - c.x, built.floor - box.min.y + 0.2, z + rowDepth / 2 - c.z))
             cx += r.w + gap
           }
-          right = Math.max(right, cx - gap)
+          maxX = Math.max(maxX, cx - gap)
           z += rowDepth + gap
           row = []
           rowDepth = 0
@@ -389,7 +396,7 @@ export function BoardExplorer({ board, t, lang }: { board: Board3DId; t: Electro
           rowDepth = Math.max(rowDepth, size.z)
         }
         if (row.length) flush()
-        return { x: (left + right) / 2, z: (-built.size.W / 2 - 4 + z - gap) / 2 }
+        return { x: (minX + maxX) / 2, z: (top + z - gap) / 2 }
       }
       const placeAll = () => {
         goalAt.clear()
@@ -475,9 +482,9 @@ export function BoardExplorer({ board, t, lang }: { board: Board3DId; t: Electro
           carry = null
           const g = built.parts.get(c.id)!
           const home = g.userData.home as InstanceType<typeof THREE.Vector3>
+          // The new state comes back through the effect, which moves the part (home, or back to the tray).
           if (wasDrag) onTrayRef.current.drop(c.id, { x: g.position.x - home.x, z: g.position.z - home.z })
           else onTrayRef.current.pick(c.id)
-          placeAll()
           return
         }
         if (wasDrag) return
@@ -705,7 +712,19 @@ export function BoardExplorer({ board, t, lang }: { board: Board3DId; t: Electro
         const h = height
         for (const id of partIds) {
           place(labelEls.current[id], anchorScreen(id, w, h), 6)
-          place(spotEls.current[id], anchorScreen(id, w, h), -12)
+        }
+        // Numbered footprints: parts close together would stack their badges, so each one that
+        // overlaps an earlier badge is nudged down until it is free to tap (24 px badges, 4 px apart).
+        if (assembling) {
+          const taken: { x: number; y: number }[] = []
+          for (const id of partIds) {
+            const node = spotEls.current[id]
+            const p = node && anchorScreen(id, w, h)
+            if (!node || !p) continue
+            for (let tries = 0; tries < 6 && taken.some((q) => Math.abs(q.x - p.x) < 28 && Math.abs(q.y - p.y) < 28); tries++) p.y += 28
+            taken.push({ x: p.x, y: p.y })
+            place(node, p, -12)
+          }
         }
         // Leaders from the callout cards to their parts, with an elbow near the card.
         if (calloutsRef.current)
@@ -748,11 +767,12 @@ export function BoardExplorer({ board, t, lang }: { board: Board3DId; t: Electro
           const leaving = !s && assembling
           assembling = s
           if (starting) {
-            const tray = layoutTray(s.order)
-            // Look down at the board and the tray beside it, a little from the front: footprints are easy to tell apart.
+            const beside = camera.aspect >= 1.2
+            const tray = layoutTray(s.order, beside)
+            // Look down at the board and the tray, a little from the front: footprints are easy to tell apart.
             // The panel at the bottom of the stage covers part of it: aim nearer, so the board shows higher up.
-            rest.set(tray.x / 2, 0, tray.z / 2 + built.size.W * 0.5)
-            spread = 1.3
+            rest.set(tray.x / 2, 0, tray.z / 2 + built.size.W * (beside ? 0.5 : 0.45))
+            spread = beside ? 1.3 : 1.9
             targetGoal.copy(rest)
             camGoal = new THREE.Vector3(-0.2, 1, 0.62).setLength(fitDistance()).add(rest)
             if (reduce) {
@@ -890,7 +910,7 @@ export function BoardExplorer({ board, t, lang }: { board: Board3DId; t: Electro
       <section
         id="board"
         ref={stage}
-        className="relative h-[min(82vh,780px)] min-h-[560px] scroll-mt-[calc(var(--header-h)+72px)] overflow-hidden rounded-(--radius-xl) border-(length:--stroke) border-outline bg-[#dde4ec] shadow-(--shadow-hard) dark:bg-[#1a1f2b]"
+        className="relative h-[min(82vh,780px)] min-h-[560px] scroll-mt-16 overflow-hidden rounded-(--radius-xl) border-(length:--stroke) border-outline bg-[#dde4ec] shadow-(--shadow-hard) dark:bg-[#1a1f2b]"
         aria-labelledby="board-title"
         data-section="board"
       >
@@ -1032,33 +1052,6 @@ export function BoardExplorer({ board, t, lang }: { board: Board3DId; t: Electro
             ))}
           </div>
         )}
-
-        {/* Assembly: numbered footprints on the board, for a tap or the keyboard */}
-        {state === 'ready' &&
-          build &&
-          !buildOver &&
-          remaining(build).map((id) => (
-            <button
-              key={id}
-              type="button"
-              ref={(node) => {
-                spotEls.current[id] = node
-              }}
-              onClick={() => {
-                if (build.picked) applyBuild(placeOn(build, build.picked, id))
-              }}
-              disabled={!build.picked}
-              aria-label={fill(a.spot, { n: spotNumber(id) })}
-              className={cn(
-                'absolute top-0 left-0 grid size-6 place-items-center rounded-full border-(length:--stroke-thin) border-outline font-mono text-[11px] font-bold shadow-(--shadow-press) transition-colors',
-                build.picked ? 'cursor-pointer bg-(--yellow) text-(--on-yellow) hover:bg-card' : 'cursor-default bg-card text-foreground',
-                outline === id && 'ring-3 ring-(--yellow)',
-              )}
-              data-spot={id}
-            >
-              {spotNumber(id)}
-            </button>
-          ))}
 
         {/* Toolbar and the board strip */}
         <div className="absolute inset-x-3 bottom-3 grid justify-items-center gap-2">
@@ -1245,6 +1238,34 @@ export function BoardExplorer({ board, t, lang }: { board: Board3DId; t: Electro
             </nav>
           )}
         </div>
+        {/* Assembly: numbered footprints on the board, for a tap or the keyboard. After the panel in the DOM,
+            so Tab goes from the picked part on the tray to the places. */}
+        {state === 'ready' &&
+          build &&
+          !buildOver &&
+          remaining(build).map((id) => (
+            <button
+              key={id}
+              type="button"
+              ref={(node) => {
+                spotEls.current[id] = node
+              }}
+              onClick={() => {
+                if (build.picked) applyBuild(placeOn(build, build.picked, id))
+              }}
+              disabled={!build.picked}
+              aria-label={fill(a.spot, { n: spotNumber(id) })}
+              className={cn(
+                'absolute top-0 left-0 grid size-6 place-items-center rounded-full border-(length:--stroke-thin) border-outline font-mono text-[11px] font-bold shadow-(--shadow-press) transition-colors',
+                build.picked ? 'cursor-pointer bg-(--yellow) text-(--on-yellow) hover:bg-card' : 'cursor-default bg-card text-foreground',
+                outline === id && 'ring-3 ring-(--yellow)',
+              )}
+              data-spot={id}
+            >
+              {spotNumber(id)}
+            </button>
+          ))}
+
       </section>
 
       {/* What this board is about, how to move around, and the shortcuts */}

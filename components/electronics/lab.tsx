@@ -369,7 +369,8 @@ export function Lab({ lang, t }: LabProps) {
   useEffect(() => {
     const onKey = (e: KeyboardEvent) => {
       const k = historyKey(e)
-      if (!k || typingTarget(e.target)) return
+      // Not while typing, and not behind an open dialog.
+      if (!k || typingTarget(e.target) || (e.target as HTMLElement | null)?.closest?.('[role="dialog"]')) return
       e.preventDefault()
       travelRef.current(k)
     }
@@ -467,7 +468,7 @@ export function Lab({ lang, t }: LabProps) {
 
   const running = status === 'running'
   const metGoals = goals.filter(Boolean).length
-  const missionInfo = mission === 'free' ? null : getMission(mission)
+  const missionInfo = useMemo(() => (mission === 'free' ? null : getMission(mission)), [mission])
   const missionPins = missionInfo?.pins ?? []
   const usesBuiltin = Boolean(missionInfo && /LED_BUILTIN|\b13\b/.test(missionInfo.solution.code) && !missionPins.includes('uno.D13'))
   /** The pins of the open mission ring on the bench while its «Pinout» tab is open. */

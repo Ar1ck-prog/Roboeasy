@@ -38,3 +38,11 @@ Rubik (headings), Nunito (text), IBM Plex Mono (code, numbers) — all cover Kaz
 Icons: lucide-react only. Animations: `motion` (wrapped in `MotionConfig reducedMotion="user"`) and `tw-animate-css`; keep them short and add `motion-reduce:` fallbacks.
 
 Element defaults (`html`, `body`, headings, links) are in `@layer base`, so utilities in the components always win.
+
+## Page patterns (electronics)
+- **Numbered sections** (`components/electronics/page-sections.tsx`): `NumberedSection` = an `h2` with a `SectionNumber` brick (01, 02…: thick outline, `--yellow`, IBM Plex Mono) and a short lead. Sections carry `scroll-mt` for the sticky header and anchor row.
+- **Sticky section nav**: `SectionNav` sits under the site header (`top: var(--header-h)`), marks the section on screen with `aria-current="location"` (IntersectionObserver) and scrolls sideways on a phone. It must be a direct child of the page column to stay stuck. Add `SkipLink` (reuses `.skip-link`) and `BackToTop`.
+- **Lesson rail** (`components/electronics/lesson-rail.tsx`): numbered pills, a check on done ones, `LessonProgress` («N of 12» with a bar and `role="progressbar"`). Buttons in the lab, links elsewhere.
+- **Shortcuts dialog** (`components/electronics/shortcuts-dialog.tsx`): `Dialog` with `kbd` keys; opens from an icon button with `Hint` or with `?` (not while typing).
+- **3D scenes**: focusable canvas (`tabIndex=0`, `aria-label` with the key hint), W A S D / Q E / + − via `lib/electronics/scene-keys.ts`, a hint line under the scene (a touch version on coarse pointers), a `Skeleton` while loading, a text fallback without WebGL.
+- **Warnings that teach** (the 3.3 V / 5 V note, check before power-up): `--warn-bg` / `--warn-text` with an `AlertTriangle`, thick outline, plain words.
