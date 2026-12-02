@@ -1247,11 +1247,14 @@ export function BoardExplorer({ board, t, lang }: { board: Board3DId; t: Electro
         </div>
       </section>
 
-      {/* How to move around, and the shortcuts */}
-      <div className="-mt-1 flex flex-wrap items-center justify-between gap-2 text-sm text-muted-foreground">
-        <p className="m-0" data-testid="scene-hint">
-          {touch ? t.keys.touchHint : t.keys.sceneHint}
-        </p>
+      {/* What this board is about, how to move around, and the shortcuts */}
+      <div className="-mt-1 flex flex-wrap items-start justify-between gap-2 text-sm text-muted-foreground">
+        <div className="grid max-w-3xl gap-1">
+          <p className="m-0">{board === 'uno' ? t.uno.lead : t.esp32.lead}</p>
+          <p className="m-0 font-bold" data-testid="scene-hint">
+            {touch ? t.keys.touchHint : t.keys.sceneHint}
+          </p>
+        </div>
         <ShortcutsButton t={t} onClick={() => setKeysOpen(true)} />
       </div>
       <ShortcutsDialog t={t} open={keysOpen} onOpenChange={setKeysOpen} groups={['scene', 'other']} />

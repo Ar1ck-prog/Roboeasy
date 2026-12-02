@@ -47,7 +47,6 @@ export function BoardPage({ lang, t, board }: { lang: Locale; t: ElectronicsText
 
       <div className="-mt-3 grid gap-5">
         <BoardExplorer board={board} t={t} lang={lang} />
-        <p className="m-0 max-w-3xl text-sm text-muted-foreground">{board === 'uno' ? t.uno.lead : t.esp32.lead}</p>
       </div>
 
       <NumberedSection id="lessons" n={4} title={s.lessons} lead={t.page.leads.lessons}>

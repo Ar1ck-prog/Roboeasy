@@ -515,12 +515,12 @@ export function Lab({ lang, t }: LabProps) {
 
       {missionText && mission !== 'free' && missionInfo && (
         <Card flat className="gap-3 p-4" data-testid="mission-card">
-          <div className="flex flex-wrap items-start justify-between gap-3">
+          <div className="flex flex-col gap-3 sm:flex-row sm:items-start sm:justify-between">
             <div className="grid min-w-0 flex-1 gap-1">
               <h2 className="m-0 text-xl">{missionText.title}</h2>
               <p className="m-0 text-muted-foreground">{missionText.story}</p>
             </div>
-            <Button size="sm" onClick={() => replaceWith({ doc: missionInfo.solution.doc })}>
+            <Button size="sm" className="w-fit shrink-0" onClick={() => replaceWith({ doc: missionInfo.solution.doc })}>
               <Wand2 aria-hidden="true" />
               {t.lab.buildForMe}
             </Button>
@@ -668,15 +668,18 @@ export function Lab({ lang, t }: LabProps) {
                   key={type}
                   type="button"
                   onClick={() => addPart(type)}
-                  className="grid w-[88px] shrink-0 cursor-pointer justify-items-center gap-1 rounded-(--radius-sm) border-(length:--stroke-thin) border-border bg-background p-1.5 text-center xl:w-auto text-[11px] leading-tight font-bold transition-colors hover:border-outline hover:bg-surface-2 xl:flex xl:items-center xl:gap-2.5 xl:border-transparent xl:bg-transparent xl:px-2 xl:py-1 xl:text-left xl:text-[13px]"
-                  aria-label={fill(t.lab.addPart, { name: t.parts[type] })}
+                  className="relative grid w-[88px] shrink-0 cursor-pointer justify-items-center gap-1 rounded-(--radius-sm) border-(length:--stroke-thin) border-border bg-background p-1.5 text-center xl:w-auto text-[11px] leading-tight font-bold transition-colors hover:border-outline hover:bg-surface-2 xl:flex xl:items-center xl:gap-2.5 xl:border-transparent xl:bg-transparent xl:px-2 xl:py-1 xl:text-left xl:text-[13px]"
                   title={fill(t.lab.addPart, { name: t.parts[type] })}
                   data-add={type}
                 >
                   <span className="grid size-12 shrink-0 place-items-center rounded-(--radius-xs) bg-surface-2/70 xl:size-11">
                     <PartPreview type={type} />
                   </span>
-                  <span className="line-clamp-2">{t.parts[type]}</span>
+                  {/* The name is the visible text with «Add:» in front for screen readers (WCAG 2.5.3). */}
+                  <span className="line-clamp-2">
+                    <span className="sr-only">{fill(t.lab.addPart, { name: '' })}</span>
+                    {t.parts[type]}
+                  </span>
                   <Plus className="ml-auto size-4 shrink-0 text-muted-foreground max-xl:hidden" aria-hidden="true" />
                 </button>
               ))}
@@ -1019,7 +1022,7 @@ export function SerialOutput({ text, empty, className }: { text: string; empty: 
       aria-live="off"
       data-testid="serial"
     >
-      {text ? text.replace(/\r\n/g, '\n') : <span className="text-muted-foreground">{empty}</span>}
+      {text ? text.replace(/\r\n/g, '\n') : <span className="text-(--ink-200)">{empty}</span>}
     </pre>
   )
 }

@@ -26,7 +26,7 @@ export function BoardCompare({ t, lang, current }: { t: ElectronicsText; lang: L
 
   return (
     <div className="grid gap-4">
-      <div className="hidden overflow-x-auto rounded-(--radius-lg) border-(length:--stroke) border-outline bg-card shadow-(--shadow-hard) md:block">
+      <div className="relative hidden overflow-x-auto rounded-(--radius-lg) border-(length:--stroke) border-outline bg-card shadow-(--shadow-hard) lg:block">
         <table className="w-full border-collapse text-sm" data-testid="board-compare">
           <caption className="border-b border-border px-4 py-3 text-left text-muted-foreground">{c.caption}</caption>
           <thead>
@@ -93,8 +93,8 @@ export function BoardCompare({ t, lang, current }: { t: ElectronicsText; lang: L
         </table>
       </div>
 
-      {/* A phone: one card per board. */}
-      <ul className="m-0 grid list-none gap-3 p-0 md:hidden" aria-label={c.title}>
+      {/* A phone or a tablet: one card per board. */}
+      <ul className="m-0 grid list-none gap-3 p-0 sm:grid-cols-2 lg:hidden" aria-label={c.title}>
         {rows.map(({ f, cells }) => (
           <li key={f.id} className={cn('card grid gap-3 p-4', f.id === current && 'bg-(--ok-bg)')} data-board-card={f.id}>
             <div className="flex items-center justify-between gap-2">

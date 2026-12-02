@@ -80,7 +80,7 @@ export function LessonRail({
           </>
         )
         const cls = cn(
-          'inline-flex min-h-10 shrink-0 cursor-pointer items-center gap-2 rounded-(--radius-pill) border-(length:--stroke-thin) py-1 pr-3.5 pl-1.5 text-sm font-bold no-underline transition-[background-color,box-shadow] duration-(--duration-fast)',
+          'relative inline-flex min-h-10 shrink-0 cursor-pointer items-center gap-2 rounded-(--radius-pill) border-(length:--stroke-thin) py-1 pr-3.5 pl-1.5 text-sm font-bold no-underline transition-[background-color,box-shadow] duration-(--duration-fast)',
           isCurrent ? 'border-outline bg-primary text-primary-foreground shadow-(--shadow-press)' : 'border-outline bg-card text-foreground hover:bg-surface-2',
         )
         return (
