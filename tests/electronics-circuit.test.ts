@@ -2,6 +2,8 @@ import { describe, expect, it } from 'vitest'
 
 import { BB_ROW_Y, type CircuitDoc, type Part, type PartType, bbColX, buildNets, DEFAULT_PROPS } from '@/lib/electronics/board'
 import { diodeFor, solve } from '@/lib/electronics/circuit'
+import { MISSION_IDS, getMission } from '@/lib/electronics/missions'
+import { precheck } from '@/lib/electronics/precheck'
 import { Simulation } from '@/lib/electronics/sim'
 
 /** A part with its first leg in hole `row``col` of the breadboard. */
@@ -296,5 +298,81 @@ describe('modules: RGB LED, motion sensor, DHT11, I2C display, joystick', () => 
     const src = `#include <LiquidCrystal_I2C.h>\nLiquidCrystal_I2C lcd(0x27, 16, 2);\nvoid setup() { lcd.init(); lcd.print("ESP"); } void loop() {}`
     const doc: CircuitDoc = { board: 'esp32', parts: [mod('d1', 'lcd', 400)], wires: [wire('d1.gnd', 'esp.GND.1'), wire('d1.vcc', 'esp.VIN'), wire('d1.sda', 'esp.G21'), wire('d1.scl', 'esp.G22')] }
     expect(runFor(src, doc, 40).state.lcd.d1?.lines[0].startsWith('ESP')).toBe(true)
+  })
+})
+
+describe('check before power-up', () => {
+  const codes = (doc: CircuitDoc, code?: string) => precheck(doc, code).map((i) => i.code)
+  const good: CircuitDoc = {
+    parts: [part('r1', 'resistor', 'a', 10), part('l1', 'led', 'e', 14)],
+    wires: [wire('uno.D13', 'bb.c10'), wire('bb.c15', 'uno.GND.1')],
+  }
+
+  it('a correct circuit passes with nothing to report, also after a dry run of its sketch', () => {
+    expect(precheck(good)).toEqual([])
+    expect(precheck(good, ON13)).toEqual([])
+    expect(precheck({ parts: [], wires: [] }, ON13)).toEqual([])
+  })
+
+  it('a leg that touches nothing', () => {
+    const doc: CircuitDoc = { parts: good.parts, wires: [wire('uno.D13', 'bb.c10')] }
+    const issue = precheck(doc).find((i) => i.code === 'leg_floating')
+    expect(issue).toMatchObject({ part: 'l1', legs: ['k'], target: { kind: 'part', id: 'l1' } })
+    // A module beside the breadboard with no wires: every leg is loose.
+    const servo: CircuitDoc = { parts: [{ id: 's1', type: 'servo', x: 600, y: 360, rot: 0, props: {} }], wires: [] }
+    expect(precheck(servo)).toEqual([{ code: 'leg_floating', part: 's1', legs: ['gnd', 'vcc', 'sig'], target: { kind: 'part', id: 's1' } }])
+  })
+
+  it('a wire that leads nowhere', () => {
+    const doc: CircuitDoc = { ...good, wires: [...good.wires, wire('uno.D8', 'bb.c25')] }
+    expect(precheck(doc)).toEqual([{ code: 'wire_dangling', wire: 'uno.D8-bb.c25', target: { kind: 'wire', id: 'uno.D8-bb.c25' } }])
+    // Feeding a rail that then feeds a part is not loose.
+    const rail: CircuitDoc = { parts: [part('l1', 'led', 'e', 14)], wires: [wire('uno.D13', 'bb.c14'), wire('uno.GND.1', 'bb.tn1'), wire('bb.tn15', 'bb.a15')] }
+    expect(codes(rail)).not.toContain('wire_dangling')
+  })
+
+  it('an LED without a resistor, before it burns', () => {
+    const doc: CircuitDoc = { parts: [part('l1', 'led', 'e', 14)], wires: [wire('uno.D13', 'bb.c14'), wire('bb.c15', 'uno.GND.1')] }
+    expect(precheck(doc)).toEqual([{ code: 'led_no_resistor', part: 'l1', target: { kind: 'part', id: 'l1' } }])
+    // The dry run burns it, but the wiring check already says why: no second message about the LED.
+    const run = precheck(doc, ON13)
+    expect(run[0].code).toBe('led_no_resistor')
+    expect(run.some((i) => i.fault?.code === 'led_burned')).toBe(false)
+    // One colour of an RGB LED straight on a pin counts too.
+    const rgb: CircuitDoc = { parts: [part('c1', 'rgb', 'e', 10)], wires: [wire('uno.D9', 'bb.c10'), wire('bb.c11', 'uno.GND.1')] }
+    expect(codes(rgb)).toContain('led_no_resistor')
+  })
+
+  it('5 V on an ESP32 pin', () => {
+    const doc: CircuitDoc = { board: 'esp32', parts: [], wires: [wire('esp.VIN', 'esp.G4')] }
+    expect(precheck(doc)).toEqual([{ code: 'gpio_5v', pin: 'D4', wire: 'esp.VIN-esp.G4', target: { kind: 'wire', id: 'esp.VIN-esp.G4' } }])
+    expect(precheck(doc, `void setup() { pinMode(4, INPUT); } void loop() {}`).map((i) => i.code)).toEqual(['gpio_5v'])
+    // 3.3 V on the same pin is fine, and 5 V on an Uno pin is its normal level.
+    expect(precheck({ ...doc, wires: [wire('esp.3V3', 'esp.G4')] })).toEqual([])
+    expect(precheck({ parts: [], wires: [wire('uno.5V', 'uno.D4')] })).toEqual([])
+  })
+
+  it('a short circuit from a supply to GND', () => {
+    const doc: CircuitDoc = { parts: [], wires: [wire('uno.5V', 'uno.GND.2')] }
+    expect(precheck(doc)).toEqual([{ code: 'supply_short', pin: '5V', wire: 'uno.5V-uno.GND.2', target: { kind: 'wire', id: 'uno.5V-uno.GND.2' } }])
+    expect(precheck(doc, ON13).map((i) => i.code)).toEqual(['supply_short'])
+  })
+
+  it('the dry run reuses the simulator faults: a reversed LED', () => {
+    const doc: CircuitDoc = { parts: [part('r1', 'resistor', 'a', 10), part('l1', 'led', 'e', 15, {}, 2)], wires: [wire('uno.D13', 'bb.c10'), wire('bb.c15', 'uno.GND.1')] }
+    expect(precheck(doc)).toEqual([])
+    const issues = precheck(doc, ON13)
+    expect(issues).toEqual([{ code: 'fault', fault: { code: 'led_reversed', part: 'l1' }, part: 'l1', target: { kind: 'part', id: 'l1' } }])
+  })
+
+  it('a sketch with a mistake is left to the run, which shows it with its line', () => {
+    expect(precheck(good, 'void setup() { pinmode(13, OUTPUT); }')).toEqual([])
+  })
+
+  it('the reference circuits of all missions pass with nothing to report', () => {
+    for (const id of MISSION_IDS) {
+      const { doc, code } = getMission(id).solution
+      expect([id, precheck(doc, code)]).toEqual([id, []])
+    }
   })
 })

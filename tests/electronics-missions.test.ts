@@ -1,8 +1,9 @@
 import { describe, expect, it } from 'vitest'
 
-import type { CircuitDoc, PartProps } from '@/lib/electronics/board'
+import { type CircuitDoc, type PartProps, boardOf } from '@/lib/electronics/board'
 import { MISSION_IDS, type MissionId, createChecker, getMission } from '@/lib/electronics/missions'
 import { Simulation } from '@/lib/electronics/sim'
+import { getElectronicsText } from '@/lib/i18n/electronics'
 
 /** What the learner does on the bench during the run: at time t (ms), set props of a part. */
 type Action = { t: number; part: string; props: PartProps }
@@ -63,4 +64,40 @@ describe('lab missions', () => {
       expect(goals.some(Boolean)).toBe(false)
     })
   }
+})
+
+describe('mission lessons: overview, pinout and parameters', () => {
+  const LANGS = ['ru', 'kk', 'en'] as const
+
+  for (const id of MISSION_IDS) {
+    it(`${id}: pins of the reference circuit exist on its board and are explained in every language`, () => {
+      const m = getMission(id)
+      const board = boardOf(m.solution.doc)
+      expect(m.pins).toBeDefined()
+      for (const terminal of m.pins!) expect(board.headers.some((h) => h.terminal === terminal)).toBe(true)
+      for (const lang of LANGS) {
+        const t = getElectronicsText(lang)
+        const text = t.missions[id]
+        expect(text.overview.length).toBeGreaterThan(20)
+        for (const terminal of m.pins!) {
+          const label = board.headers.find((h) => h.terminal === terminal)!.label
+          expect([lang, label, text.pins[label] ?? t.lessons.power[label]]).toEqual([lang, label, expect.any(String)])
+        }
+        // Every explained pin is really used.
+        for (const label of Object.keys(text.pins)) expect(m.pins!.map((x) => board.headers.find((h) => h.terminal === x)!.label)).toContain(label)
+      }
+      expect(m.params!.board).toBe(m.solution.doc.board ?? 'uno')
+      expect(m.params!.parts.reduce((n, p) => n + p.count, 0)).toBe(m.solution.doc.parts.length)
+    })
+  }
+
+  it('signal pins come first, in pin order, and one GND is enough', () => {
+    expect(getMission('traffic').pins).toEqual(['uno.D10', 'uno.D11', 'uno.D12', 'uno.GND.3'])
+    expect(getMission('thermo').pins).toEqual(['uno.D4', 'uno.A4', 'uno.A5', 'uno.5V', 'uno.GND.1', 'uno.IOREF'])
+    expect(getMission('blink').pins).toEqual([])
+    expect(getMission('traffic').params!.parts).toEqual([
+      { type: 'resistor', count: 3, ohms: [220] },
+      { type: 'led', count: 3, colors: ['red', 'yellow', 'green'] },
+    ])
+  })
 })

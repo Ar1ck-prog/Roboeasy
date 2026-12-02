@@ -4,7 +4,7 @@
  * Texts are in lib/i18n/electronics.ts under the same ids.
  */
 
-import { BB_ROW_Y, type CircuitDoc, DEFAULT_PROPS, type Part, type PartType, type Wire, bbColX } from './board'
+import { BB_ROW_Y, type BoardId, type CircuitDoc, DEFAULT_PROPS, type Part, type PartType, type Wire, bbColX, boardOf, boardPin } from './board'
 import type { FrameState } from './sim'
 
 export const MISSION_IDS = ['blink', 'led', 'button', 'dimmer', 'traffic', 'melody', 'servo', 'radar', 'night', 'rgb', 'alarm', 'thermo'] as const
@@ -39,6 +39,46 @@ export interface Mission {
   id: MissionId
   starter: { doc: CircuitDoc; code: string }
   solution: { doc: CircuitDoc; code: string }
+  /** Board terminals the reference circuit uses (signal pins first, then power), for the «Pinout» tab. */
+  pins?: string[]
+  /** What the reference circuit is made of, for the «Parameters» tab. */
+  params?: MissionParams
+}
+
+export interface MissionParams {
+  board: BoardId
+  /** Parts by type with their settings (resistor values, LED colours), in the order they appear. */
+  parts: { type: PartType; count: number; ohms?: number[]; colors?: string[] }[]
+}
+
+const POWER = /^(5V|3V3|VIN|IOREF|GND(\.\d)?)$/
+
+/** Board terminals a circuit is wired to: signal pins in pin order, then supplies and ground (one GND is enough). */
+export function circuitPins(doc: CircuitDoc): string[] {
+  const board = boardOf(doc)
+  const prefix = `${board.prefix}.`
+  const used = new Set<string>()
+  for (const w of doc.wires) for (const end of [w.a, w.b]) if (end.startsWith(prefix)) used.add(end)
+  const signal = [...used].filter((t) => !POWER.test(t.slice(prefix.length))).sort((a, b) => (boardPin(board, a) ?? 0) - (boardPin(board, b) ?? 0))
+  const power: string[] = []
+  for (const t of [...used].filter((x) => POWER.test(x.slice(prefix.length))).sort()) {
+    const isGround = t.slice(prefix.length).startsWith('GND')
+    if (isGround && power.some((x) => x.slice(prefix.length).startsWith('GND'))) continue
+    power.push(t)
+  }
+  return [...signal, ...power]
+}
+
+function circuitParams(doc: CircuitDoc): MissionParams {
+  const parts: MissionParams['parts'] = []
+  for (const p of doc.parts) {
+    let row = parts.find((x) => x.type === p.type)
+    if (!row) parts.push((row = { type: p.type, count: 0 }))
+    row.count++
+    if (p.props.ohms !== undefined) row.ohms = [...new Set([...(row.ohms ?? []), p.props.ohms])]
+    if (p.props.color !== undefined) row.colors = [...(row.colors ?? []), p.props.color]
+  }
+  return { board: doc.board ?? 'uno', parts }
 }
 
 const ledCircuit = (pin: string, rCol: number, color = 'red', ohms = 220): { parts: Part[]; wires: Wire[] } => ({
@@ -428,7 +468,8 @@ void loop() {
 }
 
 export function getMission(id: MissionId): Mission {
-  return { id, ...MISSIONS[id] }
+  const m = MISSIONS[id]
+  return { id, ...m, pins: circuitPins(m.solution.doc), params: circuitParams(m.solution.doc) }
 }
 
 // ── Checkers ────────────────────────────────────────────────────────────

@@ -21,3 +21,6 @@ node_modules
 
 # Optimization baseline (screenshots, metrics)
 /optimization-baseline/
+
+# Visual-borrow screenshots (local only)
+/docs/audit/visual-borrow/
