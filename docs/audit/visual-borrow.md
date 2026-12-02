@@ -77,6 +77,11 @@ Also: the quiz got a hint and a skip; a bug where deleting a part on the ESP32 b
 
 - Unit tests: new `electronics-assembly`, `electronics-history`, `electronics-board-facts`, `electronics-scene-keys`, `i18n-parity`; extended `electronics-circuit` (every check fires on its circuit, all 12 reference circuits pass clean) and `electronics-missions` (pins and texts in three languages).
 - E2E: two new scenarios in `tests/e2e/electronics.spec.ts`; the two existing lab scenarios now use the Example tab.
+- Full run: `npm run typecheck` clean; `npm test` 2065 passed, 1 skipped (it was 1 failing at the start, the `traffic` starter timeout); `npm run build` passes.
+- `npm run e2e` (144 tests, desktop + tablet): every electronics, phone-layout and header-fit test passes on both profiles. Failing, and not caused by this branch:
+  - `sign-in-new-device` (2) and `two-devices` (1): no `.env.local` here, so `NEXT_PUBLIC_SUPABASE_URL` is unset and the sign-in form never appears;
+  - `video-debug` (2): Playwright's ffmpeg is not installed on this machine;
+  - `fll-python` dictation (1): fails the same way on the base commit `9daa922`.
 - Axe (serious / critical) on the board page (explore, quiz, assembly), the lab (pins tab, check, example, shortcuts), light and dark, and `kk` at 375 px: nothing in the new UI. One remaining finding is site-wide and outside this work: the mentor chat button's `aria-label` does not contain its visible text.
 - WebGL: in and out of the board page five times: no «Too many active WebGL contexts», no canvases left behind.
 - No horizontal scroll at 375 / 768 / 1440 px on the board pages and the lab (one at 768 px was found and fixed).
