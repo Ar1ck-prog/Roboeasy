@@ -59,7 +59,9 @@ describe('lab missions', () => {
       expect(goals).toEqual(goals.map(() => true))
     })
 
-    it(`${id}: the empty starter meets none`, () => {
+    // An empty loop() spins until the simulator's real-time budget each frame: 17 s of a traffic light take
+    // several real seconds, more than vitest's default 5 s on a busy machine. The check itself is the same.
+    it(`${id}: the empty starter meets none`, { timeout: 30_000 }, () => {
       const { goals } = play(id, 'starter')
       expect(goals.some(Boolean)).toBe(false)
     })

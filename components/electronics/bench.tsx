@@ -328,6 +328,8 @@ interface BenchProps {
   selection: Selection
   onSelect: (s: Selection) => void
   t: ElectronicsText
+  /** Board terminals to ring (the pins of the open mission). */
+  highlight?: string[]
 }
 
 interface Drag {
@@ -364,7 +366,7 @@ export function terminalLabel(terminal: string, doc: CircuitDoc, t: ElectronicsT
   return `${t.parts[part.type]}: ${t.legs[`${part.type}.${leg}`] ?? leg}`
 }
 
-export function Bench({ doc, onChange, frame, running, selection, onSelect, t }: BenchProps) {
+export function Bench({ doc, onChange, frame, running, selection, onSelect, t, highlight }: BenchProps) {
   const board = boardOf(doc)
   const svgRef = useRef<SVGSVGElement>(null)
   const [drag, setDrag] = useState<Drag | null>(null)
@@ -609,6 +611,17 @@ export function Bench({ doc, onChange, frame, running, selection, onSelect, t }:
           }),
         )}
 
+        {/* Pins of the open mission: a ring around each, drawn under the pointer's spots. */}
+        {highlight?.map((terminal) => {
+          const p = terminalPoint(terminal, parts, board.id)
+          return p ? (
+            <g key={terminal} pointerEvents="none" data-highlight={terminal}>
+              <circle cx={p.x} cy={p.y} r={8.5} fill="none" stroke="#1b1f2a" strokeWidth={4.5} opacity={0.85} />
+              <circle cx={p.x} cy={p.y} r={8.5} fill="none" stroke="#ffc531" strokeWidth={2.6} />
+            </g>
+          ) : null
+        })}
+
         {wiringStart && pointer && (
           <line x1={wiringStart.x} y1={wiringStart.y} x2={pointer.x} y2={pointer.y} stroke="#1a73e8" strokeWidth={2.4} strokeDasharray="5 4" pointerEvents="none" />
         )}
@@ -644,6 +657,7 @@ export function removeSelection(doc: CircuitDoc, selection: NonNullable<Selectio
   if (selection.kind === 'wire') return { ...doc, wires: doc.wires.filter((w) => w.id !== selection.id) }
   const prefix = `${selection.id}.`
   return {
+    ...doc,
     parts: doc.parts.filter((p) => p.id !== selection.id),
     wires: doc.wires.filter((w) => !w.a.startsWith(prefix) && !w.b.startsWith(prefix)),
   }

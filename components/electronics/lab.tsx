@@ -2,16 +2,24 @@
 
 import { memo, useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import Link from 'next/link'
-import { AlertTriangle, ArrowLeft, Box, Check, Circle, Code2, Eraser, Grid3x3, Lightbulb, Maximize2, Minimize2, Play, Plus, RotateCcw, RotateCw, SlidersHorizontal, Square, Terminal, Trash2, Unplug, Volume2, VolumeX, Wand2 } from 'lucide-react'
+import { AlertTriangle, ArrowLeft, Box, Check, Circle, Code2, Eraser, FilePenLine, Grid3x3, Lightbulb, Maximize2, Minimize2, Play, Plus, Redo2, RotateCcw, RotateCw, ShieldAlert, ShieldCheck, SlidersHorizontal, Square, Terminal, Trash2, Undo2, Unplug, Volume2, VolumeX, Wand2, X } from 'lucide-react'
 import { toast } from 'sonner'
 
 import { Bench, type Selection, removeSelection } from '@/components/electronics/bench'
 import { Bench3D } from '@/components/electronics/bench3d'
 import { CodeEditor } from '@/components/electronics/code-editor'
+import { LessonProgress, LessonRail } from '@/components/electronics/lesson-rail'
+import { ShortcutsButton, ShortcutsDialog } from '@/components/electronics/shortcuts-dialog'
 import { PartArt, formatOhms } from '@/components/electronics/part-art'
 import { Button, buttonVariants } from '@/components/ui/button'
 import { Card } from '@/components/ui/card'
-import { BB, BENCH, BOARD_IDS, type BoardId, type CircuitDoc, DEFAULT_PROPS, P, LED_COLORS, type LedColor, MODULES, PART_TYPES, type Part, type PartType, RESISTOR_VALUES, boardOf } from '@/lib/electronics/board'
+import { Tabs, TabsContent, TabsList, TabsTrigger } from '@/components/ui/tabs'
+import { Hint } from '@/components/ui/tooltip'
+import { BB, BENCH, BOARDS, BOARD_IDS, type BoardId, type CircuitDoc, DEFAULT_PROPS, P, LED_COLORS, type LedColor, MODULES, PART_TYPES, type Part, type PartType, RESISTOR_VALUES, boardOf } from '@/lib/electronics/board'
+import { decimal } from '@/lib/electronics/board-facts'
+import { canRedo, canUndo, createHistory, record, redo, replace, sameLayout, undo } from '@/lib/electronics/history'
+import { type PrecheckIssue, checkWiring, precheck } from '@/lib/electronics/precheck'
+import { historyKey, typingTarget } from '@/lib/electronics/scene-keys'
 import { MISSION_IDS, type MissionId, createChecker, getMission } from '@/lib/electronics/missions'
 import { type Fault, type FrameState, Simulation } from '@/lib/electronics/sim'
 import { CodeError } from '@/lib/electronics/lang'
@@ -56,6 +64,15 @@ export function errorText(e: CodeError, t: ElectronicsText): string {
 
 export function faultText(f: Fault, t: ElectronicsText): string {
   return fill(t.faults[f.code], { ma: f.ma ?? '', pin: f.pin ?? '' })
+}
+
+/** One line of «Check before power-up» in plain words. */
+export function issueText(issue: PrecheckIssue, doc: CircuitDoc, t: ElectronicsText): string {
+  if (issue.code === 'fault' && issue.fault) return faultText(issue.fault, t)
+  const part = issue.part ? doc.parts.find((p) => p.id === issue.part) : undefined
+  const name = part ? t.parts[part.type] : ''
+  const legs = (issue.legs ?? []).map((l) => (part && t.legs[`${part.type}.${l}`]) ?? fill(t.precheck.leg, { id: l })).join(', ')
+  return fill(t.precheck.issues[issue.code] ?? issue.code, { part: name, legs, pin: issue.pin ?? '' })
 }
 
 /** What each part covers on the bench at rotation 0, from its first leg: [left, top, right, bottom] in px. */
@@ -136,6 +153,19 @@ export function Lab({ lang, t }: LabProps) {
   const [view, setView] = useState<'3d' | '2d'>('3d')
   const [tab, setTab] = useState<'code' | 'part'>('code')
   const [full, setFull] = useState(false)
+  /** «Check before power-up»: null hides the panel; `ran` says the circuit was started anyway. */
+  const [check, setCheck] = useState<{ issues: PrecheckIssue[]; ran: boolean } | null>(null)
+  const [keysOpen, setKeysOpen] = useState(false)
+  const [missionTab, setMissionTab] = useState<'overview' | 'pins' | 'example' | 'params'>('overview')
+  const [touch, setTouch] = useState(false)
+  /** Undo / redo of the bench (parts and wires); live controls like a pressed button are not steps. */
+  const history = useRef(createHistory<CircuitDoc>(FREE_START.uno.doc))
+  const [steps, setSteps] = useState({ undo: false, redo: false })
+  const syncSteps = () => setSteps({ undo: canUndo(history.current), redo: canRedo(history.current) })
+  const resetHistory = (doc: CircuitDoc) => {
+    history.current = createHistory(doc)
+    syncSteps()
+  }
   const workspace = useRef<HTMLDivElement>(null)
   /** The 3D bench draws every simulation frame itself; React state follows at 20 Hz (every frame for the 2D schematic). */
   const push3d = useRef<((f: FrameState | null, running: boolean) => void) | null>(null)
@@ -166,8 +196,12 @@ export function Lab({ lang, t }: LabProps) {
     const saved = loadProgress()
     setDone(new Set(saved.done))
     setMission(id)
-    setWork(saved.work[workKey(id, b)] ?? start(id, b))
+    const first = saved.work[workKey(id, b)] ?? start(id, b)
+    setWork(first)
+    resetHistory(first.doc)
     setLoaded(true)
+    setTouch(window.matchMedia('(pointer: coarse)').matches)
+    // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [])
 
   useEffect(() => {
@@ -225,6 +259,9 @@ export function Lab({ lang, t }: LabProps) {
 
   const run = () => {
     stop()
+    // Check before power-up: the list shows, the run goes on (mistakes teach too).
+    const found = precheck(docRef.current, work.code)
+    setCheck(found.length ? { issues: found, ran: true } : null)
     setError(null)
     setFaults([])
     setSerial('')
@@ -306,9 +343,39 @@ export function Lab({ lang, t }: LabProps) {
   }
 
   const changeDoc = (doc: CircuitDoc) => {
+    const h = history.current
+    const step = !sameLayout(h.present, doc)
+    history.current = step ? record(h, doc) : replace(h, doc)
+    if (step) syncSteps()
     setWork((w) => ({ ...w, doc }))
     sim.current?.board.setDoc(doc)
+    // An open check follows the bench (the wiring part; the dry run comes with the next run).
+    if (step) setCheck((c) => (c ? { issues: checkWiring(doc), ran: false } : c))
   }
+
+  const travel = (to: 'undo' | 'redo') => {
+    const h = to === 'undo' ? undo(history.current) : redo(history.current)
+    if (h === history.current) return
+    history.current = h
+    syncSteps()
+    setSelection(null)
+    setWork((w) => ({ ...w, doc: h.present }))
+    sim.current?.board.setDoc(h.present)
+    setCheck((c) => (c ? { issues: checkWiring(h.present), ran: false } : c))
+  }
+  const travelRef = useRef(travel)
+  travelRef.current = travel
+  // Ctrl/⌘ + Z and Ctrl + Y (or Ctrl + Shift + Z), except while typing: the code editor has its own undo.
+  useEffect(() => {
+    const onKey = (e: KeyboardEvent) => {
+      const k = historyKey(e)
+      if (!k || typingTarget(e.target)) return
+      e.preventDefault()
+      travelRef.current(k)
+    }
+    window.addEventListener('keydown', onKey)
+    return () => window.removeEventListener('keydown', onKey)
+  }, [])
 
   const chooseMission = (id: MissionId | 'free') => {
     if (id === mission) return
@@ -318,8 +385,11 @@ export function Lab({ lang, t }: LabProps) {
     setSelection(null)
     setGoals([])
     setMission(id)
-    const saved = loadProgress().work[workKey(id, 'uno')]
-    setWork(saved ?? start(id))
+    setMissionTab('overview')
+    setCheck(null)
+    const next = loadProgress().work[workKey(id, 'uno')] ?? start(id)
+    setWork(next)
+    resetHistory(next.doc)
     const url = new URL(window.location.href)
     url.searchParams.delete('board')
     if (id === 'free') url.searchParams.delete('mission')
@@ -335,7 +405,10 @@ export function Lab({ lang, t }: LabProps) {
     setError(null)
     setSelection(null)
     saveProgress((p) => ({ ...p, work: { ...p.work, [workKey('free', board)]: work } }))
-    setWork(loadProgress().work[workKey('free', b)] ?? start('free', b))
+    const next = loadProgress().work[workKey('free', b)] ?? start('free', b)
+    setWork(next)
+    resetHistory(next.doc)
+    setCheck(null)
     const url = new URL(window.location.href)
     if (b === 'uno') url.searchParams.delete('board')
     else url.searchParams.set('board', b)
@@ -346,7 +419,13 @@ export function Lab({ lang, t }: LabProps) {
     if (!window.confirm(t.lab.confirmReplace)) return
     stop()
     setSelection(null)
-    setWork((w) => ({ ...w, ...structuredClone(next) }))
+    const copy = structuredClone(next)
+    if (copy.doc) {
+      // «Build it for me» is one step back with Undo.
+      history.current = record(history.current, copy.doc)
+      syncSteps()
+    }
+    setWork((w) => ({ ...w, ...copy }))
   }
 
   const addPart = (type: PartType) => {
@@ -388,81 +467,163 @@ export function Lab({ lang, t }: LabProps) {
 
   const running = status === 'running'
   const metGoals = goals.filter(Boolean).length
+  const missionInfo = mission === 'free' ? null : getMission(mission)
+  const missionPins = missionInfo?.pins ?? []
+  const usesBuiltin = Boolean(missionInfo && /LED_BUILTIN|\b13\b/.test(missionInfo.solution.code) && !missionPins.includes('uno.D13'))
+  /** The pins of the open mission ring on the bench while its «Pinout» tab is open. */
+  const highlight = missionInfo && missionTab === 'pins' ? missionPins : undefined
+  const iconBtn = 'inline-flex size-9 cursor-pointer items-center justify-center rounded-(--radius-sm) text-foreground transition-colors hover:bg-surface-2 disabled:cursor-not-allowed disabled:opacity-40'
   const toolBtn = 'inline-flex h-9 cursor-pointer items-center gap-1.5 rounded-(--radius-sm) px-2.5 text-sm font-bold text-foreground transition-colors hover:bg-surface-2 disabled:cursor-not-allowed disabled:opacity-40'
 
   return (
     <div className="mx-auto grid w-full max-w-[1680px] grid-cols-[minmax(0,1fr)] gap-4 px-3 py-5 sm:px-5 md:py-6">
-      <header className="flex flex-wrap items-end justify-between gap-3">
-        <div className="grid gap-1.5">
-          <Link href={`/${lang}/electronics`} className="inline-flex w-fit items-center gap-1.5 text-sm font-bold text-muted-foreground hover:text-foreground">
-            <ArrowLeft className="size-4" aria-hidden="true" />
-            {t.lab.backToHub}
-          </Link>
-          <h1 className="m-0 text-3xl md:text-4xl">{t.lab.title}</h1>
+      <header className="grid gap-3">
+        <div className="flex flex-wrap items-end justify-between gap-3">
+          <div className="grid gap-1.5">
+            <Link href={`/${lang}/electronics`} className="inline-flex w-fit items-center gap-1.5 text-sm font-bold text-muted-foreground hover:text-foreground">
+              <ArrowLeft className="size-4" aria-hidden="true" />
+              {t.lab.backToHub}
+            </Link>
+            <h1 className="m-0 text-3xl md:text-4xl">{t.lab.title}</h1>
+          </div>
+          <div className="flex items-center gap-2">
+            <LessonProgress t={t} done={MISSION_IDS.filter((id) => done.has(id)).length} />
+            <ShortcutsButton t={t} onClick={() => setKeysOpen(true)} />
+          </div>
         </div>
-        <nav aria-label={t.lab.missions} className="-mx-1 flex max-w-full gap-2 overflow-x-auto px-1 pb-1">
-          {(['free', ...MISSION_IDS] as const).map((id) => (
-            <button
-              key={id}
-              type="button"
-              onClick={() => chooseMission(id)}
-              aria-current={mission === id ? 'true' : undefined}
-              className={cn(
-                'inline-flex shrink-0 cursor-pointer items-center gap-1.5 rounded-(--radius-pill) border-(length:--stroke-thin) border-outline px-3 py-1.5 text-sm font-bold transition-colors',
-                mission === id ? 'bg-primary text-primary-foreground' : 'bg-card hover:bg-surface-2',
-              )}
-            >
-              {id !== 'free' && done.has(id) && <Check className="size-4 text-success" aria-label={t.hub.done} />}
-              {id === 'free' ? t.lab.free : t.missions[id].title}
-            </button>
-          ))}
+        <nav aria-label={t.lab.missions} className="flex min-w-0 items-start gap-2">
+          <button
+            type="button"
+            onClick={() => chooseMission('free')}
+            aria-current={mission === 'free' ? 'true' : undefined}
+            className={cn(
+              'inline-flex min-h-10 shrink-0 cursor-pointer items-center gap-1.5 rounded-(--radius-pill) border-(length:--stroke-thin) border-outline px-3.5 text-sm font-bold transition-colors',
+              mission === 'free' ? 'bg-primary text-primary-foreground shadow-(--shadow-press)' : 'bg-card hover:bg-surface-2',
+            )}
+            data-lesson="free"
+          >
+            <Box className="size-4" aria-hidden="true" />
+            {t.lab.free}
+          </button>
+          <span className="mt-2 h-6 w-px shrink-0 bg-border" aria-hidden="true" />
+          <div className="min-w-0 flex-1">
+            <LessonRail t={t} lang={lang} done={done} current={mission} onChoose={chooseMission} />
+          </div>
         </nav>
       </header>
+      <ShortcutsDialog t={t} open={keysOpen} onOpenChange={setKeysOpen} groups={['scene', 'bench', 'edit', 'other']} />
 
-      {missionText && mission !== 'free' && (
+      {missionText && mission !== 'free' && missionInfo && (
         <Card flat className="gap-3 p-4" data-testid="mission-card">
           <div className="flex flex-wrap items-start justify-between gap-3">
             <div className="grid min-w-0 flex-1 gap-1">
               <h2 className="m-0 text-xl">{missionText.title}</h2>
               <p className="m-0 text-muted-foreground">{missionText.story}</p>
             </div>
-            <div className="flex flex-wrap gap-2">
-              <Button size="sm" onClick={() => replaceWith({ doc: getMission(mission).solution.doc })}>
-                <Wand2 aria-hidden="true" />
-                {t.lab.buildForMe}
-              </Button>
-              <Button size="sm" variant="ghost" onClick={() => replaceWith({ code: getMission(mission).solution.code })}>
-                {t.lab.showSolution}
-              </Button>
-            </div>
+            <Button size="sm" onClick={() => replaceWith({ doc: missionInfo.solution.doc })}>
+              <Wand2 aria-hidden="true" />
+              {t.lab.buildForMe}
+            </Button>
           </div>
-          <div className="grid gap-3 md:grid-cols-[minmax(0,1fr)_auto] md:items-start">
-            <div>
-              <div className="mb-2 flex items-center gap-3">
-                <h3 className="m-0 text-sm font-extrabold tracking-wide text-muted-foreground uppercase">{t.lab.goals}</h3>
-                <div className="h-2 max-w-48 flex-1 overflow-hidden rounded-full bg-surface-2" aria-hidden="true">
-                  <div className="h-full rounded-full bg-success transition-[width] duration-500" style={{ width: `${(metGoals / missionText.goals.length) * 100}%` }} />
-                </div>
-                <span className="font-mono text-sm font-bold tabular-nums">
-                  {metGoals}/{missionText.goals.length}
-                </span>
+          <Tabs value={missionTab} onValueChange={(v) => setMissionTab(v as typeof missionTab)} className="gap-2.5">
+            <TabsList aria-label={missionText.title}>
+              {(['overview', 'pins', 'example', 'params'] as const).map((id) => (
+                <TabsTrigger key={id} value={id} data-testid={`mission-tab-${id}`}>
+                  {t.lessons.tabs[id]}
+                </TabsTrigger>
+              ))}
+            </TabsList>
+            <TabsContent value="overview" className="grid gap-2 md:grid-cols-[minmax(0,1fr)_auto] md:items-start">
+              <p className="m-0 max-w-3xl">{missionText.overview}</p>
+              <details className="text-sm md:max-w-80">
+                <summary className="inline-flex cursor-pointer items-center gap-1.5 font-bold">
+                  <Lightbulb className="size-4" aria-hidden="true" />
+                  {t.lab.hint}
+                </summary>
+                <p className="m-0 mt-2 text-muted-foreground">{missionText.hint}</p>
+              </details>
+            </TabsContent>
+            <TabsContent value="pins" className="grid gap-2">
+              <p className="m-0 text-sm text-muted-foreground">{missionPins.length ? t.lessons.pinsLead : t.lessons.noPins}</p>
+              <dl className="m-0 grid gap-x-6 gap-y-1.5 sm:grid-cols-2 lg:grid-cols-3" data-testid="mission-pins">
+                {usesBuiltin && (
+                  <div className="flex items-baseline gap-2 border-l-4 border-(--yellow) pl-2.5">
+                    <dt className="font-mono text-sm font-bold">D13</dt>
+                    <dd className="m-0 text-sm">{t.lessons.builtin}</dd>
+                  </div>
+                )}
+                {missionPins.map((terminal) => {
+                  const label = BOARDS[board].headers.find((h) => h.terminal === terminal)?.label ?? terminal
+                  return (
+                    <div key={terminal} className="flex items-baseline gap-2 border-l-4 border-(--yellow) pl-2.5" data-pin={terminal}>
+                      <dt className="font-mono text-sm font-bold">{label}</dt>
+                      <dd className="m-0 text-sm">{missionText.pins[label] ?? t.lessons.power[label] ?? ''}</dd>
+                    </div>
+                  )
+                })}
+              </dl>
+            </TabsContent>
+            <TabsContent value="example" className="grid gap-2">
+              <div className="flex flex-wrap items-center justify-between gap-2">
+                <p className="m-0 text-sm text-muted-foreground">{t.lessons.exampleLead}</p>
+                <Button size="sm" onClick={() => replaceWith({ code: missionInfo.solution.code })} data-testid="open-example">
+                  <FilePenLine aria-hidden="true" />
+                  {t.lessons.openInEditor}
+                </Button>
               </div>
-              <ul className="m-0 grid list-none gap-x-6 gap-y-1.5 p-0 lg:grid-cols-2">
-                {missionText.goals.map((g, i) => (
-                  <li key={g} className="flex items-start gap-2" data-goal={i} data-met={goals[i] ? 'true' : 'false'}>
-                    {goals[i] ? <Check className="mt-0.5 size-5 shrink-0 text-success" aria-hidden="true" /> : <Circle className="mt-0.5 size-5 shrink-0 text-muted-foreground" aria-hidden="true" />}
-                    <span className={goals[i] ? 'font-bold' : undefined}>{g}</span>
-                  </li>
-                ))}
-              </ul>
+              <pre
+                className="m-0 max-h-64 overflow-auto rounded-(--radius-md) border-(length:--stroke-thin) border-(--code-border) bg-(--code-bg) p-3 font-mono text-sm leading-relaxed text-[#e6e9ef]"
+                tabIndex={0}
+                aria-label={t.lessons.tabs.example}
+              >
+                {missionInfo.solution.code}
+              </pre>
+            </TabsContent>
+            <TabsContent value="params">
+              <dl className="m-0 grid grid-cols-[auto_minmax(0,1fr)] gap-x-4 gap-y-1.5 text-sm">
+                <dt className="font-bold text-muted-foreground">{t.lessons.paramsBoard}</dt>
+                <dd className="m-0 font-bold">{t.lab.boards[missionInfo.params?.board ?? 'uno']}</dd>
+                <dt className="font-bold text-muted-foreground">{t.lessons.paramsLogic}</dt>
+                <dd className="m-0 font-mono font-bold">
+                  {decimal(BOARDS[missionInfo.params?.board ?? 'uno'].logicV, lang)} {t.compare.units.v}
+                </dd>
+                <dt className="font-bold text-muted-foreground">{t.lessons.paramsParts}</dt>
+                <dd className="m-0">
+                  {missionInfo.params?.parts.length ? (
+                    <ul className="m-0 grid list-none gap-1 p-0">
+                      {missionInfo.params.parts.map((row) => (
+                        <li key={row.type}>
+                          <span className="font-bold">{t.parts[row.type]}</span> × {row.count}
+                          {row.ohms && <span className="font-mono text-muted-foreground"> · {row.ohms.map(formatOhms).join(', ')}</span>}
+                          {row.colors && <span className="text-muted-foreground"> · {row.colors.map((c) => t.colors[c as LedColor]).join(', ')}</span>}
+                        </li>
+                      ))}
+                    </ul>
+                  ) : (
+                    <span className="text-muted-foreground">{t.lessons.builtin}</span>
+                  )}
+                </dd>
+              </dl>
+            </TabsContent>
+          </Tabs>
+          <div>
+            <div className="mb-2 flex items-center gap-3">
+              <h3 className="m-0 text-sm font-extrabold tracking-wide text-muted-foreground uppercase">{t.lab.goals}</h3>
+              <div className="h-2 max-w-48 flex-1 overflow-hidden rounded-full bg-surface-2" aria-hidden="true">
+                <div className="h-full rounded-full bg-success transition-[width] duration-500 motion-reduce:transition-none" style={{ width: `${(metGoals / missionText.goals.length) * 100}%` }} />
+              </div>
+              <span className="font-mono text-sm font-bold tabular-nums">
+                {metGoals}/{missionText.goals.length}
+              </span>
             </div>
-            <details className="text-sm md:max-w-80">
-              <summary className="inline-flex cursor-pointer items-center gap-1.5 font-bold">
-                <Lightbulb className="size-4" aria-hidden="true" />
-                {t.lab.hint}
-              </summary>
-              <p className="m-0 mt-2 text-muted-foreground">{missionText.hint}</p>
-            </details>
+            <ul className="m-0 grid list-none gap-x-6 gap-y-1.5 p-0 lg:grid-cols-2">
+              {missionText.goals.map((g, i) => (
+                <li key={g} className="flex items-start gap-2" data-goal={i} data-met={goals[i] ? 'true' : 'false'}>
+                  {goals[i] ? <Check className="mt-0.5 size-5 shrink-0 text-success" aria-hidden="true" /> : <Circle className="mt-0.5 size-5 shrink-0 text-muted-foreground" aria-hidden="true" />}
+                  <span className={goals[i] ? 'font-bold' : undefined}>{g}</span>
+                </li>
+              ))}
+            </ul>
           </div>
         </Card>
       )}
@@ -539,7 +700,7 @@ export function Lab({ lang, t }: LabProps) {
             )}
             <button type="button" className={toolBtn} onClick={run} disabled={status === 'stopped' || status === 'error'} aria-label={t.lab.restart} title={t.lab.restart}>
               <RotateCcw className="size-4" aria-hidden="true" />
-              <span className="max-md:hidden">{t.lab.restart}</span>
+              <span className="max-2xl:hidden">{t.lab.restart}</span>
             </button>
             <span className={cn('ml-1 rounded-(--radius-pill) px-3 py-1 text-xs font-extrabold', statusChip.cls)} role="status" data-testid="status">
               {statusChip.text}
@@ -550,6 +711,27 @@ export function Lab({ lang, t }: LabProps) {
               </span>
             )}
             <span className="flex-1" />
+            <Hint label={`${t.lab.undo} (Ctrl+Z)`}>
+              <button type="button" className={iconBtn} onClick={() => travel('undo')} disabled={!steps.undo} aria-label={t.lab.undo} aria-keyshortcuts="Control+Z" data-testid="undo">
+                <Undo2 className="size-4" aria-hidden="true" />
+              </button>
+            </Hint>
+            <Hint label={`${t.lab.redo} (Ctrl+Y)`}>
+              <button type="button" className={iconBtn} onClick={() => travel('redo')} disabled={!steps.redo} aria-label={t.lab.redo} aria-keyshortcuts="Control+Y Control+Shift+Z" data-testid="redo">
+                <Redo2 className="size-4" aria-hidden="true" />
+              </button>
+            </Hint>
+            <button
+              type="button"
+              className={toolBtn}
+              onClick={() => setCheck({ issues: precheck(docRef.current, work.code), ran: false })}
+              aria-label={t.precheck.check}
+              title={t.precheck.check}
+              data-testid="precheck-button"
+            >
+              <ShieldCheck className="size-4" aria-hidden="true" />
+              <span className="max-2xl:hidden">{t.precheck.check}</span>
+            </button>
             <div className="inline-flex rounded-(--radius-sm) bg-surface-2 p-0.5" role="group" aria-label={t.lab.viewLabel}>
               {(['3d', '2d'] as const).map((v) => (
                 <button
@@ -603,6 +785,43 @@ export function Lab({ lang, t }: LabProps) {
             </button>
           </div>
 
+          {check && (
+            <section aria-labelledby="precheck-title" className="grid gap-2 rounded-(--radius-sm) border-(length:--stroke-thin) border-outline bg-card p-2.5" data-testid="precheck">
+              <div className="flex items-start justify-between gap-2">
+                <h2 id="precheck-title" className="m-0 inline-flex items-center gap-1.5 text-sm">
+                  {check.issues.length ? <ShieldAlert className="size-4 text-(--warn-text)" aria-hidden="true" /> : <ShieldCheck className="size-4 text-success" aria-hidden="true" />}
+                  {t.precheck.title}
+                </h2>
+                <Hint label={t.precheck.close}>
+                  <button type="button" className={cn(iconBtn, 'size-7')} onClick={() => setCheck(null)} aria-label={t.precheck.close}>
+                    <X className="size-4" aria-hidden="true" />
+                  </button>
+                </Hint>
+              </div>
+              <p className="m-0 text-sm text-muted-foreground" role="status">
+                {check.issues.length ? fill(t.precheck.found, { n: check.issues.length }) : t.precheck.ok}
+                {check.ran && check.issues.length > 0 && ` ${t.precheck.runAnyway}`}
+              </p>
+              {check.issues.length > 0 && (
+                <ul className="m-0 grid max-h-36 list-none gap-1.5 overflow-y-auto p-0">
+                  {check.issues.map((issue, i) => (
+                    <li key={`${issue.code}${issue.part ?? ''}${issue.wire ?? ''}${issue.pin ?? ''}${i}`}>
+                      <button
+                        type="button"
+                        onClick={() => issue.target && setSelection(issue.target)}
+                        disabled={!issue.target}
+                        className="flex w-full cursor-pointer items-start gap-2 rounded-(--radius-sm) bg-(--warn-bg) p-2 text-left text-sm font-bold text-(--warn-text) transition-shadow hover:shadow-(--shadow-press) disabled:cursor-default"
+                        data-issue={issue.code}
+                      >
+                        <AlertTriangle className="mt-0.5 size-4 shrink-0" aria-hidden="true" />
+                        {issueText(issue, work.doc, t)}
+                      </button>
+                    </li>
+                  ))}
+                </ul>
+              )}
+            </section>
+          )}
           {error && (
             <p className="m-0 flex items-start gap-2 rounded-(--radius-sm) border-(length:--stroke-thin) border-destructive bg-(--danger-bg) p-2.5 text-sm font-bold text-destructive" role="alert" data-testid="code-error">
               <AlertTriangle className="mt-0.5 size-4 shrink-0" aria-hidden="true" />
@@ -622,14 +841,19 @@ export function Lab({ lang, t }: LabProps) {
 
           <div className="min-h-0 flex-1">
             {view === '3d' ? (
-              <Bench3D doc={work.doc} onChange={changeDoc} frame={frame} running={running} selection={selection} onSelect={setSelection} onInspect={() => setTab('part')} t={t} pushRef={push3d} fill />
+              <Bench3D doc={work.doc} onChange={changeDoc} frame={frame} running={running} selection={selection} onSelect={setSelection} onInspect={() => setTab('part')} t={t} pushRef={push3d} highlight={highlight} fill />
             ) : (
               <div className="h-full overflow-auto">
-                <Bench doc={work.doc} onChange={changeDoc} frame={frame} running={running} selection={selection} onSelect={setSelection} t={t} />
+                <Bench doc={work.doc} onChange={changeDoc} frame={frame} running={running} selection={selection} onSelect={setSelection} t={t} highlight={highlight} />
               </div>
             )}
           </div>
           <p className="m-0 text-xs text-muted-foreground">{view === '3d' ? t.lab.howTo3d : t.lab.howTo}</p>
+          {view === '3d' && (
+            <p className="m-0 text-xs font-bold text-muted-foreground" data-testid="scene-hint">
+              {touch ? t.keys.touchHint : t.keys.sceneHint}
+            </p>
+          )}
         </section>
 
         {/* ── Right: code and serial monitor, or the selected part ── */}

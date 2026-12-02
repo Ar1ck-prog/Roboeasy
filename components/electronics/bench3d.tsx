@@ -5,6 +5,7 @@ import { RotateCw, SlidersHorizontal, Trash2, ZoomIn, ZoomOut } from 'lucide-rea
 
 import { type Selection, removeSelection, terminalLabel, wireColorFor } from '@/components/electronics/bench'
 import { BB_HOLES, BENCH, type CircuitDoc, P, type Part, type Wire, boardOf, legPoints, socketAtPoint } from '@/lib/electronics/board'
+import { sceneMove } from '@/lib/electronics/scene-keys'
 import type { FrameState } from '@/lib/electronics/sim'
 import type { ElectronicsText } from '@/lib/i18n/electronics'
 import { cn } from '@/lib/utils'
@@ -35,6 +36,8 @@ interface Bench3DProps {
   onInspect?: () => void
   /** Filled with a function that shows a simulation frame at once, without a React render. */
   pushRef?: { current: ((f: FrameState | null, running: boolean) => void) | null }
+  /** Board terminals to ring (the pins of the open mission). */
+  highlight?: string[]
 }
 
 type Hover = { terminal: string; x: number; y: number } | null
@@ -47,9 +50,10 @@ interface Api {
   setWiring: (from: string | null) => void
   view: (top: boolean) => void
   zoom: (factor: number) => void
+  setHighlight: (terminals: string[]) => void
 }
 
-export function Bench3D({ doc, onChange, frame, running, selection, onSelect, t, tall = false, fill = false, onInspect, pushRef }: Bench3DProps) {
+export function Bench3D({ doc, onChange, frame, running, selection, onSelect, t, tall = false, fill = false, onInspect, pushRef, highlight }: Bench3DProps) {
   const host = useRef<HTMLDivElement>(null)
   const api = useRef<Api | null>(null)
   const [ready, setReady] = useState<'loading' | 'ready' | 'nogl'>('loading')
@@ -290,6 +294,7 @@ export function Bench3D({ doc, onChange, frame, running, selection, onSelect, t,
           ...d.parts.flatMap((p) => legPoints(p).filter((l) => !socketAtPoint(l.x, l.y, b.id)).map((l) => ({ terminal: l.terminal, pos: terminalPos(l.terminal)! }))),
         ]
         paintSelection()
+        placeRings()
         dirty = true
       }
 
@@ -331,6 +336,26 @@ export function Bench3D({ doc, onChange, frame, running, selection, onSelect, t,
       const rubber = new THREE.Line(new THREE.BufferGeometry().setFromPoints([new THREE.Vector3(), new THREE.Vector3()]), new THREE.LineDashedMaterial({ color: 0x1a73e8, dashSize: 2, gapSize: 1.5 }))
       rubber.visible = false
       scene.add(rubber)
+      // Rings around the pins of the open mission.
+      const rings = new THREE.Group()
+      scene.add(rings)
+      const ringGeo = new THREE.TorusGeometry(2.3, 0.45, 8, 28)
+      const ringMat = new THREE.MeshBasicMaterial({ color: 0xffc531, depthTest: false })
+      let ringTerminals: string[] = []
+      const placeRings = () => {
+        rings.clear()
+        for (const terminal of ringTerminals) {
+          const pos = terminalPos(terminal)
+          if (!pos) continue
+          const ring = new THREE.Mesh(ringGeo, ringMat)
+          ring.rotation.x = Math.PI / 2
+          ring.position.copy(pos).add(new THREE.Vector3(0, 0.6, 0))
+          ring.renderOrder = 5
+          ring.raycast = () => {}
+          rings.add(ring)
+        }
+        dirty = true
+      }
 
       // ── Camera ──
       const controls = new OrbitControls(camera, renderer.domElement)
@@ -510,6 +535,37 @@ export function Bench3D({ doc, onChange, frame, running, selection, onSelect, t,
 
       const onKey = (e: KeyboardEvent) => {
         const { selection: sel, doc: d } = live.current
+        // W A S D move the view, Q / E turn it, + / − zoom.
+        const m = sceneMove(e)
+        if (m) {
+          e.preventDefault()
+          if (m === 'zoomIn' || m === 'zoomOut') {
+            zoomGoal = Math.max(controls.minZoom, Math.min(controls.maxZoom, (zoomGoal ?? camera.zoom) * (m === 'zoomIn' ? 1.2 : 1 / 1.2)))
+            return
+          }
+          const offset = camera.position.clone().sub(controls.target)
+          camGoal = null
+          if (m === 'turnLeft' || m === 'turnRight') {
+            offset.applyAxisAngle(new THREE.Vector3(0, 1, 0), (m === 'turnLeft' ? -1 : 1) * (Math.PI / 12))
+            camera.position.copy(controls.target).add(offset)
+          } else {
+            const forward = new THREE.Vector3(-offset.x, 0, -offset.z)
+            if (forward.lengthSq() < 1e-6) forward.set(0, 0, -1)
+            forward.normalize()
+            const right = new THREE.Vector3().crossVectors(forward, new THREE.Vector3(0, 1, 0)).normalize()
+            const step = ((camera.right - camera.left) / camera.zoom) * 0.05
+            const delta = m === 'forward' ? forward.multiplyScalar(step) : m === 'back' ? forward.multiplyScalar(-step) : m === 'right' ? right.multiplyScalar(step) : right.multiplyScalar(-step)
+            // The bench stays in reach.
+            const next = controls.target.clone().add(delta)
+            next.x = Math.max(-260, Math.min(220, next.x))
+            next.z = Math.max(-200, Math.min(200, next.z))
+            delta.copy(next).sub(controls.target)
+            controls.target.add(delta)
+            camera.position.add(delta)
+          }
+          dirty = true
+          return
+        }
         if (e.key === 'Escape') {
           wiring = null
           setWiringFrom(null)
@@ -711,6 +767,10 @@ export function Bench3D({ doc, onChange, frame, running, selection, onSelect, t,
         zoom: (f) => {
           zoomGoal = Math.max(controls.minZoom, Math.min(controls.maxZoom, (zoomGoal ?? camera.zoom) / f))
         },
+        setHighlight: (list) => {
+          ringTerminals = list
+          placeRings()
+        },
       }
       rebuild(live.current.doc)
       if (pushRef) pushRef.current = (f, r) => api.current?.setFrame(f, r)
@@ -735,6 +795,8 @@ export function Bench3D({ doc, onChange, frame, running, selection, onSelect, t,
           }
         })
         blobTex.dispose()
+        ringGeo.dispose()
+        ringMat.dispose()
         if (pushRef) pushRef.current = null
         renderer.dispose()
         renderer.domElement.remove()
@@ -751,6 +813,8 @@ export function Bench3D({ doc, onChange, frame, running, selection, onSelect, t,
   useEffect(() => api.current?.setFrame(frame, running), [frame, running, ready])
   useEffect(() => api.current?.setSelection(selection), [selection, ready])
   useEffect(() => api.current?.setWiring(wiringFrom), [wiringFrom, ready])
+  const highlightKey = (highlight ?? []).join('|')
+  useEffect(() => api.current?.setHighlight(highlightKey ? highlightKey.split('|') : []), [highlightKey, ready])
 
   const volts = hover && frame && running ? frame.volts(hover.terminal) : null
   const removeSelected = () => {
@@ -799,10 +863,10 @@ export function Bench3D({ doc, onChange, frame, running, selection, onSelect, t,
         <button type="button" className="cursor-pointer rounded-(--radius-pill) px-2.5 py-1 text-xs font-extrabold text-[#1b1f2a] hover:bg-black/5 dark:text-white" onClick={() => (setTopView((x) => !x), api.current?.view(!topView))} aria-pressed={topView}>
           {topView ? t.uno.views.iso : t.uno.views.top}
         </button>
-        <button type="button" className="cursor-pointer rounded-(--radius-pill) p-1.5 text-[#1b1f2a] hover:bg-black/5 dark:text-white" onClick={() => api.current?.zoom(0.82)} aria-label="+">
+        <button type="button" className="cursor-pointer rounded-(--radius-pill) p-1.5 text-[#1b1f2a] hover:bg-black/5 dark:text-white" onClick={() => api.current?.zoom(0.82)} aria-label={t.lab.zoomIn} title={t.lab.zoomIn}>
           <ZoomIn className="size-4" aria-hidden="true" />
         </button>
-        <button type="button" className="cursor-pointer rounded-(--radius-pill) p-1.5 text-[#1b1f2a] hover:bg-black/5 dark:text-white" onClick={() => api.current?.zoom(1.22)} aria-label="−">
+        <button type="button" className="cursor-pointer rounded-(--radius-pill) p-1.5 text-[#1b1f2a] hover:bg-black/5 dark:text-white" onClick={() => api.current?.zoom(1.22)} aria-label={t.lab.zoomOut} title={t.lab.zoomOut}>
           <ZoomOut className="size-4" aria-hidden="true" />
         </button>
       </div>

@@ -104,6 +104,8 @@ const ru = {
     zoomHint: 'На телефоне макетку можно прокручивать в стороны.',
     undo: 'Отменить',
     redo: 'Повторить',
+    zoomIn: 'Приблизить',
+    zoomOut: 'Отдалить',
   },
   parts: {
     led: 'Светодиод',
@@ -650,6 +652,8 @@ const kk: typeof ru = {
     zoomHint: 'Телефонда макет тақтасын жан-жаққа айналдыруға болады.',
     undo: 'Болдырмау',
     redo: 'Қайталау',
+    zoomIn: 'Жақындату',
+    zoomOut: 'Алыстату',
   },
   parts: {
     led: 'Жарықдиод',
@@ -1196,6 +1200,8 @@ const en: typeof ru = {
     zoomHint: 'On a phone, scroll the breadboard sideways.',
     undo: 'Undo',
     redo: 'Redo',
+    zoomIn: 'Zoom in',
+    zoomOut: 'Zoom out',
   },
   parts: {
     led: 'LED',

@@ -18,7 +18,9 @@ test('a lab mission: build the circuit, load the solution, run, goals met', asyn
   await expect(card.getByRole('heading', { name: 'Свой светодиод' })).toBeVisible()
 
   await card.getByRole('button', { name: 'Собрать схему за меня' }).click()
-  await card.getByRole('button', { name: 'Показать решение' }).click()
+  // «Show the solution» lives in the Example tab now.
+  await card.getByRole('tab', { name: 'Пример' }).click()
+  await card.getByRole('button', { name: 'Открыть в редакторе' }).click()
   // The bench is 3D by default; it reports what it holds.
   await expect(page.getByTestId('bench-3d')).toHaveAttribute('data-wires', '3')
   await expect(page.getByTestId('bench-3d-canvas')).toBeVisible()
@@ -45,7 +47,8 @@ test('3D lab: add modules, build the thermometer and read it on the display', as
   await expect(page.getByTestId('bench-3d-canvas')).toBeVisible()
   const card = page.getByTestId('mission-card')
   await card.getByRole('button', { name: 'Собрать схему за меня' }).click()
-  await card.getByRole('button', { name: 'Показать решение' }).click()
+  await card.getByRole('tab', { name: 'Пример' }).click()
+  await card.getByRole('button', { name: 'Открыть в редакторе' }).click()
   await expect(bench).toHaveAttribute('data-wires', '7')
   await page.getByTestId('run').click()
   await expect(card.locator('[data-met="true"]')).toHaveCount(2, { timeout: 15_000 })
@@ -94,13 +97,14 @@ test('ESP32: the 3D page and the lab with the board switched', async ({ page }) 
   page.on('pageerror', (e) => errors.push(e.message))
   await page.goto('/ru/electronics/esp32')
   await expect(page.getByRole('heading', { name: 'ESP32 DevKit в 3D' })).toBeVisible()
-  await page.getByRole('button', { name: 'Антенна на плате' }).click()
+  await page.getByRole('button', { name: 'Антенна на плате', exact: true }).click()
   await expect(page.getByRole('tabpanel').getByText('дорожка-змейка')).toBeVisible()
   await page.getByRole('tab', { name: 'Распиновка' }).click()
   await expect(page.getByText('Только вход: нет выхода и подтяжки')).toBeVisible()
 
   await page.getByRole('link', { name: 'В лаборатории' }).first().click()
-  await expect(page).toHaveURL(/\/ru\/electronics\/lab\?board=esp32$/)
+  // A dev server compiles the lab on the first visit: give the navigation time.
+  await expect(page).toHaveURL(/\/ru\/electronics\/lab\?board=esp32$/, { timeout: 30_000 })
   await expect(page.locator('[data-board="esp32"]')).toHaveAttribute('aria-pressed', 'true')
   await page.getByTestId('view-2d').click()
   await expect(page.locator('[data-terminal="esp.G2"]')).toHaveCount(1)
@@ -147,4 +151,116 @@ test('lessons: the Arduino tab and a circuit step solved by wiring', async ({ pa
   await expect(page.getByTestId('circuit-done')).toBeVisible({ timeout: 15_000 })
   await expect(next).toBeEnabled()
   expect(errors).toEqual([])
+})
+
+test('board page: sections, bottom view, assembly, comparison, then the lab: check, undo, shortcuts', async ({ page }) => {
+  const errors: string[] = []
+  page.on('pageerror', (e) => errors.push(e.message))
+  page.on('console', (m) => m.type() === 'error' && errors.push(m.text()))
+  page.on('dialog', (d) => d.accept())
+  await page.goto('/ru/electronics/uno')
+  await expect(page.getByTestId('board-3d-canvas')).toBeVisible()
+
+  // The first Tab gives the site's skip link; the page's own («To the lessons») is the first stop inside the main content.
+  await page.keyboard.press('Tab')
+  await expect(page.locator('.skip-link').first()).toBeFocused()
+  const firstInMain = await page.evaluate(() => document.querySelector('#main')?.querySelector<HTMLElement>('a[href], button:not([disabled]), [tabindex="0"]')?.textContent)
+  expect(firstInMain).toBe('К урокам')
+  await page.getByRole('link', { name: 'К урокам' }).focus()
+  await page.keyboard.press('Enter')
+  await expect(page).toHaveURL(/#lessons$/)
+
+  // The sticky row of sections marks the one on screen; a click jumps there.
+  const nav = page.getByRole('navigation', { name: 'Разделы страницы' })
+  await expect(nav.locator('[aria-current="location"]')).toHaveAttribute('data-nav', 'lessons')
+  await nav.getByRole('link', { name: /Сравнение/ }).click()
+  await expect(page).toHaveURL(/#compare$/)
+  await expect(nav.locator('[aria-current="location"]')).toHaveAttribute('data-nav', 'compare', { timeout: 5_000 })
+  // The heading is not hidden under the header and the anchor row.
+  const top = await page.locator('#compare-title').evaluate((el) => el.getBoundingClientRect().top)
+  expect(top).toBeGreaterThan(110)
+
+  // The comparison: a real table, the 3.3 V warning, and «Open in the lab» for each board.
+  const table = page.getByTestId('board-compare')
+  await expect(table.getByRole('rowheader', { name: /ESP32 DevKit V1/ })).toBeVisible()
+  await expect(table.locator('[data-board-row="esp32"]')).toContainText('3,3 В')
+  await expect(page.getByTestId('logic-warning')).toContainText('3,3 В и 5 В')
+
+  // Bottom view: the board turns over.
+  await nav.getByRole('link', { name: /Плата/ }).click()
+  await page.locator('[data-view="bottom"]').click()
+  await expect(page.getByTestId('board-3d')).toHaveAttribute('data-view', 'bottom')
+  await expect(page.locator('button[data-view="bottom"]')).toHaveAttribute('aria-pressed', 'true')
+
+  // Assemble two parts without dragging: pick a part on the tray, then its numbered place.
+  await page.getByTestId('assemble').click()
+  await expect(page.getByTestId('board-3d')).toHaveAttribute('data-mode', 'assembly')
+  for (let i = 0; i < 2; i++) {
+    const part = page.locator('[data-tray]').first()
+    const id = await part.getAttribute('data-tray')
+    await part.click()
+    await page.locator(`[data-spot="${id}"]`).click()
+    await expect(page.getByTestId('assembly-message')).toHaveAttribute('data-kind', 'snap')
+  }
+  await expect(page.getByTestId('assembly-progress')).toContainText('Припаяно 2 из 15')
+  // A wrong place sends the part back and does not count.
+  const wrong = page.locator('[data-tray]').first()
+  const wrongId = await wrong.getAttribute('data-tray')
+  await wrong.click()
+  await page.locator(`[data-spot]:not([data-spot="${wrongId}"])`).first().click()
+  await expect(page.getByTestId('assembly-message')).toHaveAttribute('data-kind', 'miss')
+  await expect(page.getByTestId('assembly-progress')).toContainText('Припаяно 2 из 15')
+
+  // To the lab from the comparison.
+  await page.locator('#compare').scrollIntoViewIfNeeded()
+  await page.getByTestId('board-compare').locator('[data-board-row="uno"]').getByRole('link', { name: 'В лабораторию' }).click()
+  await expect(page).toHaveURL(/\/ru\/electronics\/lab$/, { timeout: 30_000 })
+
+  // Check before power-up: a new LED touches nothing.
+  await page.getByTestId('view-2d').click()
+  await page.locator('[data-add="led"]').click()
+  await expect(page.locator('[data-part^="led"]')).toHaveCount(1)
+  await page.getByTestId('precheck-button').click()
+  await expect(page.getByTestId('precheck').locator('[data-issue="leg_floating"]')).toBeVisible()
+  // Undo removes the LED that was just added; redo brings it back.
+  await page.getByTestId('undo').click()
+  await expect(page.locator('[data-part^="led"]')).toHaveCount(0)
+  await page.keyboard.press('Control+y')
+  await expect(page.locator('[data-part^="led"]')).toHaveCount(1)
+  await page.keyboard.press('Control+z')
+  await expect(page.locator('[data-part^="led"]')).toHaveCount(0)
+
+  // The shortcuts open with «?».
+  await page.getByRole('heading', { name: 'Лаборатория Arduino', level: 1 }).click()
+  await page.keyboard.press('Shift+Slash')
+  await expect(page.getByTestId('shortcuts-dialog')).toBeVisible()
+  await expect(page.getByTestId('shortcuts-dialog')).toContainText('Ctrl + Z')
+  await page.keyboard.press('Escape')
+  await expect(page.getByTestId('shortcuts-dialog')).toHaveCount(0)
+  expect(errors).toEqual([])
+})
+
+test('a mission: its pins ring on the bench and the check finds an LED without a resistor', async ({ page }) => {
+  page.on('dialog', (d) => d.accept())
+  await page.goto('/ru/electronics/lab?mission=led')
+  const card = page.getByTestId('mission-card')
+  await card.getByRole('button', { name: 'Собрать схему за меня' }).click()
+  await page.getByTestId('view-2d').click()
+  await card.getByRole('tab', { name: 'Распиновка' }).click()
+  await expect(page.getByTestId('mission-pins')).toContainText('D8')
+  await expect(page.locator('[data-highlight="uno.D8"]')).toHaveCount(1)
+  await card.getByRole('tab', { name: 'Обзор' }).click()
+  await expect(page.locator('[data-highlight]')).toHaveCount(0)
+  // Take the resistor out and wire D8 straight to the LED's anode: nothing limits the current.
+  await page.locator('[data-part="r10"]').click()
+  await page.getByTestId('bench').press('Delete')
+  const bench = page.getByTestId('bench')
+  for (const terminal of ['uno.D8', 'bb.c14']) await bench.locator(`[data-terminal="${terminal}"]`).dispatchEvent('pointerdown')
+  await page.getByTestId('run').click()
+  await expect(page.getByTestId('precheck').locator('[data-issue="led_no_resistor"]')).toBeVisible()
+  await expect(page.getByTestId('precheck')).toContainText('Схема всё равно запущена')
+  // Clicking the item selects that LED on the bench.
+  await page.getByTestId('precheck').locator('[data-issue="led_no_resistor"]').click()
+  await page.getByTestId('tab-part').click()
+  await expect(page.getByTestId('inspector')).toContainText('Светодиод')
 })
